@@ -127,6 +127,7 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
 
     async def stopp(app):
         app["lauf"].cancel()
+        await asyncio.wait([app["lauf"]], timeout=5)  # Steuerschleife hebt dabei die Akku-Ladebegrenzung auf
 
     app.on_startup.append(start)
     app.on_cleanup.append(stopp)

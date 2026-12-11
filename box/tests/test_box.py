@@ -32,6 +32,7 @@ async def test_sunspec_lesen(geraete):
     assert g.hersteller == "Fronius" and set(g.angebot()) == {"ac_w", "dc_w", "netz_w", "soc", "akku_w"}
     w = await g.werte()
     assert w["netz_w"] == -3000 and w["dc_w"] == 8000 and w["soc"] == 85 and w["akku_w"] == 500
+    assert g.lade_max_w == 5000 and "laden_begrenzen" in g.angebot()  # Modell 124 erst nach werte() bekannt
 
 
 async def test_suche_findet_alles(geraete):
@@ -113,3 +114,74 @@ async def test_ablauf_web(geraete, tmp_path, monkeypatch):
     # Neustart liest gespeicherte Einrichtung
     app2 = baue_app(tmp_path, intervall=3600)
     assert app2["steuerung"].k["wp"]["id"] == wp_id and app2["steuerung"].automatik is False
+
+
+async def _speicher(g):
+    """StorCtl_Mod, InWRte, InOutWRte_RvrtTms direkt aus Modell 124 lesen."""
+    from pymodbus.client import AsyncModbusTcpClient
+    c = AsyncModbusTcpClient(A, port=5020)
+    await c.connect()
+    r = (await c.read_holding_registers(g.modelle[124], count=26, device_id=1)).registers
+    c.close()
+    return r[5], r[13], r[15]
+
+
+async def test_akku_ladebegrenzung(geraete, tmp_path, monkeypatch):
+    from energiemanager_box import steuerung as st_mod
+    from energiemanager_box.steuerung import Steuerung
+    uhr = {"h": 9}
+
+    class Zeit(st_mod.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 6, 1, uhr["h"], 0)
+    monkeypatch.setattr(st_mod, "datetime", Zeit)
+    st = Steuerung(tmp_path / "k.json")
+    prog = {"kwh": 20.0}
+
+    async def prognose(_):
+        return prog["kwh"]
+    monkeypatch.setattr(st.dienste, "prognose", prognose)
+    ss_id = f"sunspec://{A}:5020/1"
+    konfig = {"probelauf": True, "netz": {"id": ss_id, "wert": "netz_w"}, "einspeise_limit_w": 2000,
+              "prognose": {"lat": 51, "lon": 13, "kwp": 10},
+              "akku": {"id": ss_id, "kwh": 10, "min_soc": 20, "leistung_wert": "akku_w", "laden_begrenzen": True}}
+    st.speichere(konfig)
+    g = st._ss(ss_id)
+
+    # Probelauf: nur loggen, nichts schreiben
+    await st.zyklus()
+    assert await _speicher(g) == (0, 10000, 0)
+
+    # morgens, Prognose reicht (20 kWh ≥ 1,5 × 1,5 kWh Lücke): nur 3000 + 500 - 2000 = 1500 W laden = 30 %
+    st.k["probelauf"] = False
+    await st.zyklus()
+    assert await _speicher(g) == (1, 3000, 900)
+
+    # mittags: frei laden
+    uhr["h"] = 12
+    await st.zyklus()
+    assert (await _speicher(g))[0] == 0
+
+    # morgens ohne Prognose: frei laden
+    uhr["h"], prog["kwh"] = 9, 0.0
+    await st.zyklus()
+    assert (await _speicher(g))[0] == 0
+
+    # wieder begrenzt, dann Automatik aus -> aufheben
+    prog["kwh"] = 20.0
+    await st.zyklus()
+    assert (await _speicher(g))[0] == 1
+    st.setze_automatik(False)
+    await st.zyklus()
+    assert (await _speicher(g))[0] == 0
+
+    # Ende der Steuerschleife hebt auf
+    st.setze_automatik(True)
+    await st.zyklus()
+    assert (await _speicher(g))[0] == 1
+    t = asyncio.create_task(st.lauf(3600))
+    await asyncio.sleep(0.2)
+    t.cancel()
+    await asyncio.wait([t])
+    assert (await _speicher(g))[0] == 0

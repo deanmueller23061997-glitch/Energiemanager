@@ -10,6 +10,7 @@ import asyncio
 import ipaddress
 import logging
 import socket
+import time
 
 import aiohttp
 from pymodbus.client import AsyncModbusTcpClient
@@ -26,6 +27,9 @@ MODELLE = {
     802: {"soc": (11, 56), "akku_w": (47, 63)},                            # Batterie
 }
 NAN16 = (0x8000, 0xFFFF)
+# Modell 124 (Basic Storage Controls), Offsets laut pysunspec2 model_124.json
+WCHAMAX, STORCTL_MOD, INWRTE, RVRTTMS, WCHAMAX_SF, INOUTWRTE_SF = 2, 5, 13, 15, 18, 25
+RUECKFALL_S = 900  # fällt die Box aus, lädt der Wechselrichter danach von selbst wieder normal
 
 
 def _s16(v: int) -> int:
@@ -39,6 +43,9 @@ class SunSpec:
         self.host, self.port, self.unit = host, port, unit
         self.modelle: dict[int, int] = {}  # Modell-ID -> Startadresse
         self.hersteller = ""
+        self.lade_max_w = 0.0  # WChaMax aus Modell 124, 0 = Ladeleistung nicht steuerbar
+        self._in_sf = 0
+        self._laden: tuple[float | None, float] | None = None  # zuletzt geschrieben: (Watt | None, Zeitpunkt)
 
     async def _lies(self, c, adr, n):
         r = await c.read_holding_registers(adr, count=n, device_id=self.unit)
@@ -77,8 +84,52 @@ class SunSpec:
                 c.close()
 
     def angebot(self) -> list[str]:
-        """Welche Werte das Gerät liefern kann."""
-        return sorted({w for m in self.modelle if m in MODELLE for w in MODELLE[m]})
+        """Welche Werte das Gerät liefern kann (und ob es die Akku-Ladeleistung begrenzen kann)."""
+        return sorted({w for m in self.modelle if m in MODELLE for w in MODELLE[m]}
+                      | ({"laden_begrenzen"} if self.kann_laden_begrenzen() else set()))
+
+    def kann_laden_begrenzen(self) -> bool:
+        """Erst nach werte() bekannt."""
+        return 124 in self.modelle and self.lade_max_w > 0
+
+    async def begrenze_laden(self, watt: float | None) -> None:
+        """Ladeleistung des Akkus begrenzen (None = Begrenzung aufheben) über SunSpec Modell 124.
+
+        InWRte in % von WChaMax, StorCtl_Mod Bit 0 schaltet die Ladegrenze ein, InOutWRte_RvrtTms setzt
+        sie nach Ablauf zurück. Quelle Fronius-Handbuch „Modbus TCP & RTU“ (42,0410,2649, manuals.fronius.com),
+        Basic Storage Control: StorCtl_Mod = 1 aktiviert die Ladegrenze, InWRte in % von WChaMax (mit SF),
+        Modell 124 ab Register 40343 (int+SF) – InOutWRte_RvrtTms liegt dort also bei 40358.
+        """
+        jetzt, alt = time.monotonic(), self._laden
+        if watt is None:
+            if alt and alt[0] is None:
+                return
+        else:
+            watt = min(max(0.0, watt), self.lade_max_w)
+            if alt and alt[0] is not None and abs(alt[0] - watt) <= 100 and jetzt - alt[1] < RUECKFALL_S / 2:
+                return  # Rückfallzeit vor Ablauf erneuern, sonst nur bei spürbarer Änderung schreiben
+        c = AsyncModbusTcpClient(self.host, port=self.port, timeout=3, retries=1)
+        if not await c.connect():
+            raise IOError(f"{self.host} nicht erreichbar")
+        try:
+            start = self.modelle[124]
+            mod = (await self._lies(c, start + STORCTL_MOD, 1))[0]
+            if watt is None:
+                if mod & 1:  # nur Bit 0 löschen, eine Entladegrenze (Bit 1) bleibt unberührt
+                    await self._schreibe(c, start + STORCTL_MOD, mod & ~1)
+            else:
+                prozent = round(watt / self.lade_max_w * 100 / 10 ** self._in_sf)
+                await self._schreibe(c, start + INWRTE, prozent)
+                await self._schreibe(c, start + RVRTTMS, RUECKFALL_S)
+                await self._schreibe(c, start + STORCTL_MOD, mod | 1)
+            self._laden = (watt, jetzt)
+        finally:
+            c.close()
+
+    async def _schreibe(self, c, adr, wert):
+        r = await c.write_register(adr, wert & 0xFFFF, device_id=self.unit)
+        if r.isError():
+            raise IOError(f"Modbus-Fehler beim Schreiben von {adr}")
 
     async def werte(self) -> dict[str, float]:
         c = AsyncModbusTcpClient(self.host, port=self.port, timeout=3, retries=1)
@@ -96,6 +147,11 @@ class SunSpec:
                         continue
                     wert = (roh if name == "soc" else _s16(roh)) * 10 ** sf
                     out.setdefault(name, wert)
+            if 124 in self.modelle:  # Grenzen für die Ladebegrenzung
+                r = await self._lies(c, self.modelle[124], INOUTWRTE_SF + 1)
+                ok = r[WCHAMAX] != 0xFFFF and 0x8000 not in (r[WCHAMAX_SF], r[INOUTWRTE_SF])
+                self.lade_max_w = r[WCHAMAX] * 10 ** _s16(r[WCHAMAX_SF]) if ok else 0.0
+                self._in_sf = _s16(r[INOUTWRTE_SF])
             return out
         finally:
             c.close()

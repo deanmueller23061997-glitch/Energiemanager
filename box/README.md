@@ -9,6 +9,7 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
   - Wechselrichter, Zähler, Speicher über **SunSpec/Modbus TCP** (Fronius, SMA, Kostal, SolarEdge und viele weitere; im Wechselrichter „Modbus TCP“ einschalten)
   - Wärmepumpe (SG Ready) und weitere Geräte über **Shelly**-Relais und -Steckdosen (Gen1 und Gen2+)
 - **Börsenstrompreis** (aWATTar) und **PV-Prognose** (Forecast.Solar), beide kostenlos und freiwillig
+- **Akku-Ladeleistung steuern** (SunSpec-Modell 124, z. B. Fronius): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung. Die Begrenzung hat eine Rückfallzeit von 15 Minuten: Fällt die Box aus, lädt der Wechselrichter von selbst wieder normal.
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
 - Web-App lässt sich auf dem Handy zum Home-Bildschirm hinzufügen
 
@@ -29,6 +30,6 @@ Zugang nur mit Passwort (scrypt-Hash), Sitzungs-Cookie nur für die Box, Dienst 
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: Wallbox (go-e, OCPP), Anbindung an Home Assistant per MQTT, Begrenzung der Akku-Ladeleistung, sichere Updates.
+Geplant: Wallbox (go-e, OCPP), Anbindung an Home Assistant per MQTT, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, sichere Updates.

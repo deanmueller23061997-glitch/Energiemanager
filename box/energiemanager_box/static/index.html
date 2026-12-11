@@ -161,6 +161,7 @@ function feldHTML() {
     <label>Akku<select data-t="akku">${opt(ss().filter((x) => x.angebot.includes("soc")), a?.id, "– habe ich nicht –")}</select>${erkannt(a)}</label>
     ${a ? `<label>Nutzbare Größe in kWh<input data-t="akku.kwh" inputmode="decimal" value="${esc(a.kwh)}"><span class="hinweis">Steht im Datenblatt des Speichers.</span></label>
     <label>Notstromreserve in %<input data-t="akku.min_soc" inputmode="numeric" value="${esc(a.min_soc ?? 20)}"><span class="hinweis">So viel bleibt für einen Stromausfall im Akku.</span></label>
+    ${fund(a.id)?.angebot.includes("laden_begrenzen") || a.laden_begrenzen ? `<label class="zeilefeld"><input type="checkbox" data-t="akku.laden_begrenzen" ${a.laden_begrenzen ? "checked" : ""}>Ladeleistung steuern (Mittagsspitzen in den Akku)</label>` : ""}
     ${a.leistung_wert ? `<p class="klein" style="margin-top:12px">Aktuell: <b style="font-family:var(--mono)">${W((fund(a.id)?.werte?.akku_w ?? 0) * (a.umkehren ? -1 : 1))}</b>. Beim Laden muss der Wert positiv sein.</p>
     <label class="zeilefeld"><input type="checkbox" data-t="akku.umkehren" ${a.umkehren ? "checked" : ""}>Vorzeichen umkehren</label>` : ""}` : ""}`; }
   if (schritt === 2) { const p = k.prognose;
