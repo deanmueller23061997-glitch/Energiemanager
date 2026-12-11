@@ -1,5 +1,7 @@
-"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2."""
+"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2, go-e Charger."""
 from __future__ import annotations
+
+import json
 
 from aiohttp import web
 from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
@@ -71,6 +73,40 @@ class ShellySim:
         self.an = r.query["on"] == "true"
         self.befehle.append(self.an)
         return web.json_response({"was_on": not self.an})
+
+    async def stopp(self):
+        await self.runner.cleanup()
+
+
+class GoESim:
+    """go-e Charger mit lokaler HTTP-API v2. car: 1 kein Auto, 2 lädt, 3 wartet, 4 fertig."""
+
+    def __init__(self, host, port=8181, car=3):
+        self.host, self.port, self.befehle = host, port, []
+        self.w = {"sse": "123456", "typ": "go-eCharger", "fna": "go-e Garage", "car": car, "amp": 16, "frc": 0}
+
+    def status(self):
+        laedt = self.w["car"] == 2
+        return {**self.w, "nrg": [230] * 4 + [self.w["amp"] * laedt] * 3 + [0] * 4 + [self.w["amp"] * 690 * laedt] + [1] * 4}
+
+    async def start(self):
+        app = web.Application()
+        app.add_routes([web.get("/api/status", self._status), web.get("/api/set", self._set)])
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, self.host, self.port).start()
+
+    async def _status(self, r):
+        d, f = self.status(), r.query.get("filter")
+        return web.json_response({k: d[k] for k in f.split(",") if k in d} if f else d)
+
+    async def _set(self, r):
+        neu = {k: json.loads(v) for k, v in r.query.items()}
+        self.befehle.append(neu)
+        self.w.update(neu)
+        if self.w["car"] in (2, 3):  # Auto folgt der Freigabe
+            self.w["car"] = 2 if self.w["frc"] == 2 else 3
+        return web.json_response({k: True for k in neu})
 
     async def stopp(self):
         await self.runner.cleanup()

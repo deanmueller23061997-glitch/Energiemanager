@@ -2,6 +2,7 @@
 
 SunSpec über Modbus TCP: Wechselrichter, Zähler, Speicher vieler Hersteller (Fronius, SMA, Kostal, SolarEdge …).
 Shelly: Relais und Schaltsteckdosen über die lokale HTTP-Schnittstelle (Gen1 und Gen2+).
+go-e Charger: Wallbox über die lokale HTTP-API v2 (Schlüssel laut github.com/goecharger/go-eCharger-API-v2).
 Registerlagen laut SunSpec-Modelldefinitionen (pysunspec2), Offsets ab Modellbeginn inkl. ID und L.
 """
 from __future__ import annotations
@@ -185,6 +186,26 @@ class Shelly:
             await self._get(f"/relay/{self.kanal}", turn="on" if an else "off")
 
 
+class GoE:
+    """go-e Charger. Die lokale HTTP-API v2 muss in der go-e-App eingeschaltet sein."""
+
+    _get = Shelly._get
+
+    def __init__(self, host: str) -> None:
+        self.host = host
+
+    async def zustand(self) -> dict:
+        d = await self._get("/api/status", filter="car,amp,frc,nrg")
+        nrg = d.get("nrg") or []
+        # car: 1 bereit ohne Auto, 2 lädt, 3 wartet auf Auto, 4 fertig, 0/5 Fehler; nrg[11] = Gesamtleistung
+        return {"verbunden": d.get("car") in (2, 3, 4), "laedt": d.get("car") == 2, "ampere": d.get("amp"),
+                "leistung_w": nrg[11] if len(nrg) > 11 else None, "frc": d.get("frc")}
+
+    async def setze(self, laden: bool, ampere: int | None = None) -> None:
+        # frc 2 = Laden erzwingen, 1 = Laden sperren (0 neutral würde beim Anstecken ungesteuert laden)
+        await self._get("/api/set", frc=2 if laden else 1, **({"amp": int(ampere)} if laden and ampere else {}))
+
+
 def eigenes_netz() -> ipaddress.IPv4Network:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -230,8 +251,19 @@ async def _pruefe_shelly(host, port):
     return ergebnis
 
 
+async def _pruefe_goe(host, port):
+    h = f"{host}:{port}" if port != 80 else host
+    try:
+        d = await GoE(h)._get("/api/status", filter="sse,typ,fna")
+    except Exception:
+        return None
+    if not isinstance(d, dict) or not d.get("sse"):
+        return None
+    return {"art": "goe", "id": f"goe://{h}", "host": h, "name": d.get("fna") or d.get("typ") or "go-e Charger"}
+
+
 async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_port: int = 80) -> list[dict]:
-    """Sucht im Heimnetz nach SunSpec-Geräten und Shellys. Dauert wenige Sekunden."""
+    """Sucht im Heimnetz nach SunSpec-Geräten, Shellys und go-e-Wallboxen. Dauert wenige Sekunden."""
     hosts = hosts or [str(h) for h in eigenes_netz().hosts()]
     sem = asyncio.Semaphore(64)
     funde: list[dict] = []
@@ -252,6 +284,8 @@ async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_por
                         _LOG.debug("SunSpec %s/%s: %s", h, unit, e)
             if await _offen(h, http_port):
                 funde.extend(await _pruefe_shelly(h, http_port) or [])
+                if g := await _pruefe_goe(h, http_port):
+                    funde.append(g)
 
     await asyncio.gather(*(ein_host(h) for h in hosts))
     return sorted(funde, key=lambda f: (f["art"] != "sunspec", f["id"]))

@@ -10,12 +10,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .dienste import Dienste
-from .geraete import Shelly, SunSpec
-from .logik import STANDARD, Hysterese, entscheide
+from .geraete import GoE, Shelly, SunSpec
+from .logik import SPANNUNG, STANDARD, Hysterese, entscheide
 
 _LOG = logging.getLogger(__name__)
 LEER = {"eingerichtet": False, "probelauf": True, "netz": None, "pv": None, "akku": None, "preis": False,
-        "dynamisch": False, "prognose": None, "einspeise_limit_w": None, "wp": None, "geraet": None}
+        "dynamisch": False, "prognose": None, "einspeise_limit_w": None, "wp": None, "geraet": None,
+        "wallbox": None}
 
 
 def kw(w):
@@ -31,6 +32,10 @@ def pruefe_konfig(k: dict) -> str | None:
     for teil in ("wp", "geraet"):
         if k.get(teil) and not (k[teil].get("leistung_w") or 0) > 0:
             return "Bitte die Leistung des Geräts eintragen."
+    if wb := k.get("wallbox"):
+        if wb.get("phasen") not in (1, 3) or not 6 <= (wb.get("min_a") or 0) <= (wb.get("max_a") or 0) <= 32 \
+                or not 0 <= (wb.get("netzladen_a") or 0) <= wb["max_a"]:
+            return "Bitte bei der Wallbox 1 oder 3 Phasen und einen Ladestrom zwischen 6 und 32 A eintragen."
     if k.get("geraet") and not k["geraet"].get("name"):
         return "Bitte einen Namen für das Gerät eintragen."
     if k.get("prognose") and not all(k["prognose"].get(x) not in (None, "") for x in ("lat", "lon", "kwp")):
@@ -165,6 +170,12 @@ class Steuerung:
         prog = await self.dienste.prognose(k["prognose"]) if k.get("prognose") else 0.0
 
         zust = {}
+        if wb := k.get("wallbox"):
+            try:
+                zust["wallbox"] = await GoE(urlparse(wb["id"]).netloc).zustand()
+            except Exception as e:
+                _LOG.warning("Wallbox %s nicht erreichbar: %s", wb["id"], e)
+                zust["wallbox"] = None
         for v in c["verbraucher"]:
             try:
                 zust[v["name"]] = await self._shelly(v).zustand()
@@ -183,7 +194,11 @@ class Steuerung:
 
         m = {"netz_w": netz, "akku_w": akku_w, "soc": soc if soc is not None else 100.0, "prognose_rest_kwh": prog,
              "preis_ct": preis, "preis_mittel_ct": None}
-        z = {"verbraucher": {}, "wallbox": None}
+        zw = zust.get("wallbox")
+        if zw:  # als eingeschaltet gilt die Freigabe durch uns, auch wenn das Auto gerade pausiert
+            zw["an"] = zw["frc"] == 2 and zw["verbunden"]
+        z = {"verbraucher": {}, "wallbox": {**wb, **zw, "ampere": zw["ampere"] or 0, "seit": self.seit.get(wb["id"], 0)}
+             if zw else None}
         for v in c["verbraucher"]:
             an, ist = zust[v["name"]] or (False, None)
             z["verbraucher"][v["name"]] = {"an": an, "seit": self.seit.get(v["id"], 0), "leistung_w": v["leistung_w"],
@@ -208,6 +223,17 @@ class Steuerung:
                     await self._shelly(v).schalte(soll)
                 except Exception as ex:
                     _LOG.warning("Schalten von %s fehlgeschlagen: %s", v["id"], ex)
+            a = e["wallbox_a"]
+            if zw and (zw["frc"] != (2 if a else 1) or (a and zw["ampere"] != a)):
+                if bool(a) != zw["an"]:
+                    self.seit[wb["id"]] = time.time()
+                if c["probelauf"]:
+                    _LOG.info("Probelauf: Wallbox würde %s", f"mit {a} A laden" if a else "pausieren")
+                else:
+                    try:
+                        await GoE(urlparse(wb["id"]).netloc).setze(bool(a), a)
+                    except Exception as ex:
+                        _LOG.warning("Schalten der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
 
         self.status = {**basis, **self._text(e, m), "preismodus": e["preismodus"], "ueberschuss_w": e["verfuegbar_w"],
                        "geraete": self._kacheln(e, c, zust, soc, akku_w)}
@@ -270,6 +296,8 @@ class Steuerung:
                       "zustand": "netz" if netz else "an" if an else "aus",
                       "etikett": ("Extra an" if v["name"] == "waermepumpe" else "An") if an
                       else ("Normal" if v["name"] == "waermepumpe" else "Aus")})
+        if wb := self.k.get("wallbox"):
+            L.append(self._wallbox_kachel(e, c, zust.get("wallbox"), wb, aktiv, fa))
         if self.k.get("akku") and soc is not None:
             text = (f"Lädt mit {kw(akku_w)}" if akku_w > 20 else f"Versorgt das Haus mit {kw(akku_w)}" if akku_w < -20
                     else "Hält die Notstromreserve" if soc <= c["akku_min_soc"] else "Voll" if soc >= 99 else "Bereit")
@@ -277,3 +305,20 @@ class Steuerung:
                       "zustand": "an" if akku_w > 20 else "aus",
                       "etikett": "Lädt" if akku_w > 20 else "Entlädt" if akku_w < -20 else "Bereit"})
         return L
+
+    @staticmethod
+    def _wallbox_kachel(e, c, zw, wb, aktiv, fa) -> dict:
+        def k(text, zustand, etikett):
+            return {"art": "wallbox", "name": "Auto", "an": zustand in ("an", "netz"), "text": text,
+                    "zustand": zustand, "etikett": etikett}
+        if zw is None:
+            return k("Nicht erreichbar", "fehler", "Offline")
+        if not zw["verbunden"]:
+            return k("Kein Auto angesteckt", "aus", "Kein Auto")
+        a = e["wallbox_a"] if aktiv and not c["probelauf"] else (zw["ampere"] or 0) if zw["laedt"] else 0
+        if a:
+            netz = e and wb.get("netzladen_a") and e["preismodus"] == "guenstig"
+            return k(f"Lädt mit {a} A ({kw(a * SPANNUNG * wb['phasen'])})", "netz" if netz else "an", "Lädt")
+        if aktiv:
+            return k(f"Wartet auf mindestens {kw(wb['min_a'] * SPANNUNG * wb['phasen'] * fa)} Überschuss", "aus", "Pause")
+        return k("Auto angesteckt", "aus", "Bereit")

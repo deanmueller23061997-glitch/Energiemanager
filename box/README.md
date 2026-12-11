@@ -8,6 +8,7 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
 - **Geräte direkt ansprechen, ohne Cloud:**
   - Wechselrichter, Zähler, Speicher über **SunSpec/Modbus TCP** (Fronius, SMA, Kostal, SolarEdge und viele weitere; im Wechselrichter „Modbus TCP“ einschalten)
   - Wärmepumpe (SG Ready) und weitere Geräte über **Shelly**-Relais und -Steckdosen (Gen1 und Gen2+)
+  - Wallbox **go-e Charger** über die lokale HTTP-API v2: lädt das Auto mit Überschuss, Ladestrom passt sich an (in der go-e-App „lokale HTTP-API v2“ einschalten)
 - **Börsenstrompreis** (aWATTar) und **PV-Prognose** (Forecast.Solar), beide kostenlos und freiwillig
 - **Akku-Ladeleistung steuern** (SunSpec-Modell 124, z. B. Fronius): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung. Die Begrenzung hat eine Rückfallzeit von 15 Minuten: Fällt die Box aus, lädt der Wechselrichter von selbst wieder normal.
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
@@ -52,6 +53,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2) sowie Einrichtungscode, Sperre und Updates mit manipulierten Paketen: `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre und Updates mit manipulierten Paketen: `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: Wallbox (go-e, OCPP), Anbindung an Home Assistant per MQTT, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, Update-Anzeige in der Web-App.
+Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, Anbindung an Home Assistant per MQTT, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, Update-Anzeige in der Web-App.

@@ -9,10 +9,10 @@ from energiemanager_box import logik
 from energiemanager_box.dienste import preis_jetzt, prognose_rest
 from energiemanager_box.geraete import SunSpec, suche
 from energiemanager_box.web import baue_app
-from tests.simulatoren import ShellySim, SunSpecSim
+from tests.simulatoren import GoESim, ShellySim, SunSpecSim
 
 N = os.environ.get("EM_TEST_NETZ", "127.0.0")  # eigener Adressbereich je Testlauf, damit parallele Läufe sich nicht stören
-A, B, C, X = f"{N}.3", f"{N}.4", f"{N}.5", f"{N}.9"
+A, B, C, D, X = f"{N}.3", f"{N}.4", f"{N}.5", f"{N}.6", f"{N}.9"
 
 
 @pytest.fixture
@@ -186,3 +186,61 @@ async def test_akku_ladebegrenzung(geraete, tmp_path, monkeypatch):
     t.cancel()
     await asyncio.wait([t])
     assert (await _speicher(g))[0] == 0
+
+
+async def test_wallbox(tmp_path, monkeypatch):
+    monkeypatch.setitem(logik.STANDARD, "ein_s", 0)
+    monkeypatch.setitem(logik.STANDARD, "aus_s", 0)
+    ss, goe = SunSpecSim(D, port=5021, netz_w=-6000), GoESim(D, port=8181)
+    for g in (ss, goe):
+        await g.start()
+    try:
+        f = await suche([D, X], modbus_port=5021, http_port=8181)
+        assert [(x["art"], x["name"], x["id"]) for x in f][1] == ("goe", "go-e Garage", f"goe://{D}:8181"), f
+        app = baue_app(tmp_path, intervall=3600)
+        st = app["steuerung"]
+        ss_id = f[0]["id"]
+        wb = {"id": f[1]["id"], "phasen": 3, "min_a": 6, "max_a": 16, "netzladen_a": 0}
+        konfig = {"probelauf": False, "netz": {"id": ss_id, "wert": "netz_w"},
+                  "akku": {"id": ss_id, "kwh": 10, "min_soc": 20, "leistung_wert": "akku_w"}, "wallbox": wb}
+        from energiemanager_box.steuerung import pruefe_konfig
+        assert pruefe_konfig({**konfig, "wallbox": {**wb, "min_a": 20}}) and pruefe_konfig({**konfig, "wallbox": {**wb, "phasen": 2}})
+        assert pruefe_konfig(konfig) is None
+        st.speichere(konfig)
+
+        # 6000 W Einspeisung + 500 W Akku = 6500 W -> 9 A dreiphasig
+        s = await st.zyklus()
+        assert goe.befehle == [{"frc": 2, "amp": 9}] and goe.w["car"] == 2, s
+        assert s["geraete"][0] == {"art": "wallbox", "name": "Auto", "an": True, "text": "Lädt mit 9 A (6,2 kW)",
+                                   "zustand": "an", "etikett": "Lädt"}
+        # gleiche Lage: Wallbox zählt als Verbrauch, kein neuer Befehl
+        await ss.setze(netz_w=0)
+        await st.zyklus()
+        assert goe.befehle == [{"frc": 2, "amp": 9}]
+
+        # Bezug -> Pause
+        await ss.setze(netz_w=3000)
+        s = await st.zyklus()
+        assert goe.befehle[-1] == {"frc": 1} and goe.w["car"] == 3
+        assert s["geraete"][0]["text"] == "Wartet auf mindestens 4,1 kW Überschuss" and s["geraete"][0]["etikett"] == "Pause"
+
+        # kein Auto -> kein Laden
+        goe.w["car"] = 1
+        await ss.setze(netz_w=-8000)
+        s = await st.zyklus()
+        assert len(goe.befehle) == 2 and s["geraete"][0]["text"] == "Kein Auto angesteckt"
+
+        # Probelauf -> keine Befehle
+        goe.w["car"] = 3
+        st.k["probelauf"] = True
+        await st.zyklus()
+        assert len(goe.befehle) == 2 and goe.w["frc"] == 1
+
+        # Wallbox weg -> Kachel, kein Absturz
+        await goe.stopp()
+        s = await st.zyklus()
+        assert s["geraete"][0]["text"] == "Nicht erreichbar"
+        await goe.start()
+    finally:
+        for g in (ss, goe):
+            await g.stopp()
