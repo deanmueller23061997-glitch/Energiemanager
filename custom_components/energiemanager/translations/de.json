@@ -1,0 +1,310 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Willkommen beim Energiemanager",
+        "description": "Ich habe in Home Assistant nach Zähler, Akku, Wallbox und Co. gesucht.\n\n**Gefunden:**\n{gefunden}\n\n**Hinweise:**\n{hinweise}\n\nIn den nächsten Schritten prüfst du jeden Vorschlag kurz und ergänzt, was fehlt.",
+        "data": {
+          "vorschlaege": "Gefundene Geräte vorausfüllen"
+        }
+      },
+      "netz": {
+        "title": "Stromzähler",
+        "description": "Schritt {schritt} von {von}. Wo misst Home Assistant den Strom am Hausanschluss?\n\n{erkannt}",
+        "data": {
+          "sensor_netz": "Netzleistung (ein Sensor)",
+          "netz_umkehren": "Vorzeichen umkehren",
+          "sensor_netz_bezug": "Netzbezug (getrennt)",
+          "sensor_netz_einspeisung": "Netzeinspeisung (getrennt)",
+          "sensor_pv": "PV-Leistung (freiwillig)"
+        },
+        "data_description": {
+          "sensor_netz": "Leistung am Hausanschluss mit Vorzeichen. Alternativ unten zwei getrennte Sensoren wählen.",
+          "netz_umkehren": "Einschalten, wenn der Sensor bei Einspeisung positiv ist (z. B. Huawei).",
+          "sensor_netz_bezug": "Nur wenn es keinen gemeinsamen Sensor gibt, z. B. bei Fronius oder SMA.",
+          "sensor_netz_einspeisung": "Gehört zum Bezugssensor darüber.",
+          "sensor_pv": "Für die Energiefluss-Anzeige auf der Karte."
+        }
+      },
+      "akku": {
+        "title": "Batteriespeicher",
+        "description": "Schritt {schritt} von {von}. Ladestand und Leistung kommen vom Wechselrichter.\n\n{erkannt}",
+        "data": {
+          "sensor_soc": "Ladestand",
+          "akku_kwh": "Nutzbare Größe",
+          "akku_min_soc": "Notstromreserve",
+          "sensor_akku_leistung": "Akkuleistung (ein Sensor)",
+          "akku_umkehren": "Vorzeichen umkehren",
+          "sensor_akku_laden": "Ladeleistung (getrennt)",
+          "sensor_akku_entladen": "Entladeleistung (getrennt)"
+        },
+        "data_description": {
+          "sensor_soc": "Leer lassen, wenn kein Akku vorhanden ist.",
+          "akku_kwh": "Steht im Datenblatt, Home Assistant kennt sie meist nicht.",
+          "akku_min_soc": "So viel bleibt für einen Stromausfall im Akku.",
+          "sensor_akku_leistung": "Mit Vorzeichen. Alternativ unten zwei getrennte Sensoren wählen.",
+          "akku_umkehren": "Einschalten, wenn der Sensor beim Laden negativ ist."
+        }
+      },
+      "sonne": {
+        "title": "Sonne und Strompreis",
+        "description": "Schritt {schritt} von {von}. Beides ist freiwillig, macht die Automatik aber vorausschauend. Bei negativem Börsenpreis gibt es für eingespeisten Strom keine Vergütung – dann nutzt der Energiemanager den Strom lieber selbst.\n\n{erkannt}",
+        "data": {
+          "sensor_prognose_rest": "PV-Prognose für den Rest des Tages",
+          "sensor_preis": "Börsenstrompreis",
+          "preis_in_euro": "Preis ist in Euro pro kWh",
+          "dynamischer_tarif": "Ich habe einen dynamischen Stromtarif",
+          "einspeise_limit_w": "Einspeisegrenze"
+        },
+        "data_description": {
+          "sensor_prognose_rest": "In kWh, z. B. aus Forecast.Solar.",
+          "sensor_preis": "Day-Ahead, z. B. Nord Pool oder EPEX Spot.",
+          "preis_in_euro": "Aus, wenn der Sensor Cent pro kWh liefert.",
+          "dynamischer_tarif": "Dann wird auch bei günstigem Netzstrom geladen und bei teurem gespart.",
+          "einspeise_limit_w": "Z. B. 60 % der Anlagenleistung. Leer lassen ohne Begrenzung."
+        }
+      },
+      "waermepumpe": {
+        "title": "Wärmepumpe",
+        "description": "Schritt {schritt} von {von}. Welcher Schalter steuert den SG-Ready-Eingang? Das kann Home Assistant nicht wissen – bitte selbst auswählen oder leer lassen.\n\n{erkannt}",
+        "data": {
+          "wp_schalter": "SG-Ready-Schalter",
+          "wp_leistung_w": "Leistungsaufnahme",
+          "wp_leistungssensor": "Leistungsmessung (freiwillig)"
+        },
+        "data_description": {
+          "wp_schalter": "Das Relais am SG-Ready-Eingang der Wärmepumpe.",
+          "wp_leistung_w": "Elektrische Leistung im angehobenen Betrieb.",
+          "wp_leistungssensor": "Macht die Regelung genauer."
+        }
+      },
+      "wallbox": {
+        "title": "Wallbox",
+        "description": "Schritt {schritt} von {von}. Fürs Laden mit Sonnenstrom braucht es „Laden an/aus“ und den Ladestrom.\n\n{erkannt}",
+        "data": {
+          "wb_schalter": "Laden an/aus",
+          "wb_strom": "Ladestrom",
+          "wb_auto": "Auto angesteckt (freiwillig)",
+          "wb_option_an": "Option für „Laden“",
+          "wb_option_aus": "Option für „Pause“",
+          "wb_phasen": "Phasen",
+          "wb_min_a": "Mindeststrom",
+          "wb_max_a": "Höchststrom",
+          "wb_netzladen_a": "Strom bei günstigem Netzstrom"
+        },
+        "data_description": {
+          "wb_schalter": "Schalter oder Auswahlfeld der Wallbox.",
+          "wb_strom": "Regler für den Ladestrom in Ampere.",
+          "wb_option_an": "Nur bei Auswahlfeld, z. B. go-e: 2.",
+          "wb_option_aus": "Nur bei Auswahlfeld, z. B. go-e: 1.",
+          "wb_netzladen_a": "Nur mit dynamischem Tarif. 0 = nur mit Sonnenstrom laden."
+        }
+      },
+      "geraet": {
+        "title": "Weiteres Gerät",
+        "description": "Schritt {schritt} von {von}. Freiwillig: ein Gerät, das bei Überschuss eingeschaltet werden darf.\n\n{erkannt}",
+        "data": {
+          "geraet_schalter": "Schaltsteckdose",
+          "geraet_name": "Name",
+          "geraet_leistung_w": "Leistung",
+          "geraet_leistungssensor": "Leistungsmessung (freiwillig)"
+        },
+        "data_description": {
+          "geraet_schalter": "Ein Gerät, das bei Überschuss laufen darf, z. B. ein Klimagerät.",
+          "geraet_leistungssensor": "Viele Schaltsteckdosen messen selbst."
+        }
+      },
+      "abschluss": {
+        "title": "Fast fertig",
+        "description": "Schritt {schritt} von {von}. Zum Start empfehle ich den Probelauf: Der Energiemanager zeigt dann nur, was er schalten würde.",
+        "data": {
+          "probelauf": "Probelauf"
+        },
+        "data_description": {
+          "probelauf": "Erst nur beobachten und im Protokoll zeigen, was geschaltet würde. Später unter „Konfigurieren“ ausschalten."
+        }
+      }
+    },
+    "error": {
+      "netz_fehlt": "Bitte einen Netzsensor oder beide getrennten Sensoren auswählen. Ohne Netzmessung kann die Automatik nicht sicher arbeiten.",
+      "akku_kwh_fehlt": "Bitte die nutzbare Größe des Akkus eintragen.",
+      "wb_strom_fehlt": "Bitte den Ladestrom-Regler der Wallbox auswählen.",
+      "wb_optionen_fehlt": "Bei einem Auswahlfeld bitte die Optionen für „Laden“ und „Pause“ eintragen."
+    },
+    "abort": {
+      "nur_einmal": "Der Energiemanager ist bereits eingerichtet. Änderungen über „Konfigurieren“."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Meine Geräte",
+        "description": "Wähle, was du ändern möchtest. Zum Schluss „Speichern“ – die Automatik übernimmt die Änderungen sofort.",
+        "menu_options": {
+          "netz": "Stromzähler",
+          "akku": "Batteriespeicher",
+          "sonne": "Sonne und Strompreis",
+          "waermepumpe": "Wärmepumpe",
+          "wallbox": "Wallbox",
+          "geraet": "Weiteres Gerät",
+          "abschluss": "Probelauf",
+          "neu_suchen": "Neu suchen",
+          "speichern": "Speichern"
+        }
+      },
+      "neu_suchen": {
+        "title": "Neu suchen",
+        "description": "**Gefunden:**\n{gefunden}\n\n**Neu dazugekommen:**\n{neu}\n\n**Hinweise:**\n{hinweise}",
+        "data": {
+          "uebernehmen": "Neue Geräte übernehmen"
+        }
+      },
+      "netz": {
+        "title": "Stromzähler",
+        "description": "Wo misst Home Assistant den Strom am Hausanschluss?\n\n{erkannt}",
+        "data": {
+          "sensor_netz": "Netzleistung (ein Sensor)",
+          "netz_umkehren": "Vorzeichen umkehren",
+          "sensor_netz_bezug": "Netzbezug (getrennt)",
+          "sensor_netz_einspeisung": "Netzeinspeisung (getrennt)",
+          "sensor_pv": "PV-Leistung (freiwillig)"
+        },
+        "data_description": {
+          "sensor_netz": "Leistung am Hausanschluss mit Vorzeichen. Alternativ unten zwei getrennte Sensoren wählen.",
+          "netz_umkehren": "Einschalten, wenn der Sensor bei Einspeisung positiv ist (z. B. Huawei).",
+          "sensor_netz_bezug": "Nur wenn es keinen gemeinsamen Sensor gibt, z. B. bei Fronius oder SMA.",
+          "sensor_netz_einspeisung": "Gehört zum Bezugssensor darüber.",
+          "sensor_pv": "Für die Energiefluss-Anzeige auf der Karte."
+        }
+      },
+      "akku": {
+        "title": "Batteriespeicher",
+        "description": "Ladestand und Leistung kommen vom Wechselrichter.\n\n{erkannt}",
+        "data": {
+          "sensor_soc": "Ladestand",
+          "akku_kwh": "Nutzbare Größe",
+          "akku_min_soc": "Notstromreserve",
+          "sensor_akku_leistung": "Akkuleistung (ein Sensor)",
+          "akku_umkehren": "Vorzeichen umkehren",
+          "sensor_akku_laden": "Ladeleistung (getrennt)",
+          "sensor_akku_entladen": "Entladeleistung (getrennt)"
+        },
+        "data_description": {
+          "sensor_soc": "Leer lassen, wenn kein Akku vorhanden ist.",
+          "akku_kwh": "Steht im Datenblatt, Home Assistant kennt sie meist nicht.",
+          "akku_min_soc": "So viel bleibt für einen Stromausfall im Akku.",
+          "sensor_akku_leistung": "Mit Vorzeichen. Alternativ unten zwei getrennte Sensoren wählen.",
+          "akku_umkehren": "Einschalten, wenn der Sensor beim Laden negativ ist."
+        }
+      },
+      "sonne": {
+        "title": "Sonne und Strompreis",
+        "description": "Beides ist freiwillig, macht die Automatik aber vorausschauend. Bei negativem Börsenpreis gibt es für eingespeisten Strom keine Vergütung – dann nutzt der Energiemanager den Strom lieber selbst.\n\n{erkannt}",
+        "data": {
+          "sensor_prognose_rest": "PV-Prognose für den Rest des Tages",
+          "sensor_preis": "Börsenstrompreis",
+          "preis_in_euro": "Preis ist in Euro pro kWh",
+          "dynamischer_tarif": "Ich habe einen dynamischen Stromtarif",
+          "einspeise_limit_w": "Einspeisegrenze"
+        },
+        "data_description": {
+          "sensor_prognose_rest": "In kWh, z. B. aus Forecast.Solar.",
+          "sensor_preis": "Day-Ahead, z. B. Nord Pool oder EPEX Spot.",
+          "preis_in_euro": "Aus, wenn der Sensor Cent pro kWh liefert.",
+          "dynamischer_tarif": "Dann wird auch bei günstigem Netzstrom geladen und bei teurem gespart.",
+          "einspeise_limit_w": "Z. B. 60 % der Anlagenleistung. Leer lassen ohne Begrenzung."
+        }
+      },
+      "waermepumpe": {
+        "title": "Wärmepumpe",
+        "description": "Welcher Schalter steuert den SG-Ready-Eingang? Das kann Home Assistant nicht wissen – bitte selbst auswählen oder leer lassen.\n\n{erkannt}",
+        "data": {
+          "wp_schalter": "SG-Ready-Schalter",
+          "wp_leistung_w": "Leistungsaufnahme",
+          "wp_leistungssensor": "Leistungsmessung (freiwillig)"
+        },
+        "data_description": {
+          "wp_schalter": "Das Relais am SG-Ready-Eingang der Wärmepumpe.",
+          "wp_leistung_w": "Elektrische Leistung im angehobenen Betrieb.",
+          "wp_leistungssensor": "Macht die Regelung genauer."
+        }
+      },
+      "wallbox": {
+        "title": "Wallbox",
+        "description": "Fürs Laden mit Sonnenstrom braucht es „Laden an/aus“ und den Ladestrom.\n\n{erkannt}",
+        "data": {
+          "wb_schalter": "Laden an/aus",
+          "wb_strom": "Ladestrom",
+          "wb_auto": "Auto angesteckt (freiwillig)",
+          "wb_option_an": "Option für „Laden“",
+          "wb_option_aus": "Option für „Pause“",
+          "wb_phasen": "Phasen",
+          "wb_min_a": "Mindeststrom",
+          "wb_max_a": "Höchststrom",
+          "wb_netzladen_a": "Strom bei günstigem Netzstrom"
+        },
+        "data_description": {
+          "wb_schalter": "Schalter oder Auswahlfeld der Wallbox.",
+          "wb_strom": "Regler für den Ladestrom in Ampere.",
+          "wb_option_an": "Nur bei Auswahlfeld, z. B. go-e: 2.",
+          "wb_option_aus": "Nur bei Auswahlfeld, z. B. go-e: 1.",
+          "wb_netzladen_a": "Nur mit dynamischem Tarif. 0 = nur mit Sonnenstrom laden."
+        }
+      },
+      "geraet": {
+        "title": "Weiteres Gerät",
+        "description": "Freiwillig: ein Gerät, das bei Überschuss eingeschaltet werden darf.\n\n{erkannt}",
+        "data": {
+          "geraet_schalter": "Schaltsteckdose",
+          "geraet_name": "Name",
+          "geraet_leistung_w": "Leistung",
+          "geraet_leistungssensor": "Leistungsmessung (freiwillig)"
+        },
+        "data_description": {
+          "geraet_schalter": "Ein Gerät, das bei Überschuss laufen darf, z. B. ein Klimagerät.",
+          "geraet_leistungssensor": "Viele Schaltsteckdosen messen selbst."
+        }
+      },
+      "abschluss": {
+        "title": "Fast fertig",
+        "description": "Zum Start empfehle ich den Probelauf: Der Energiemanager zeigt dann nur, was er schalten würde.",
+        "data": {
+          "probelauf": "Probelauf"
+        },
+        "data_description": {
+          "probelauf": "Erst nur beobachten und im Protokoll zeigen, was geschaltet würde. Später unter „Konfigurieren“ ausschalten."
+        }
+      }
+    },
+    "error": {
+      "netz_fehlt": "Bitte einen Netzsensor oder beide getrennten Sensoren auswählen. Ohne Netzmessung kann die Automatik nicht sicher arbeiten.",
+      "akku_kwh_fehlt": "Bitte die nutzbare Größe des Akkus eintragen.",
+      "wb_strom_fehlt": "Bitte den Ladestrom-Regler der Wallbox auswählen.",
+      "wb_optionen_fehlt": "Bei einem Auswahlfeld bitte die Optionen für „Laden“ und „Pause“ eintragen."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status"
+      },
+      "ueberschuss": {
+        "name": "Überschuss"
+      },
+      "preismodus": {
+        "name": "Preismodus",
+        "state": {
+          "negativ": "Negativ",
+          "guenstig": "Günstig",
+          "normal": "Normal",
+          "teuer": "Teuer"
+        }
+      }
+    },
+    "switch": {
+      "automatik": {
+        "name": "Automatik"
+      }
+    }
+  }
+}
