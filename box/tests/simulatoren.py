@@ -10,7 +10,7 @@ def _u16(v):
     return v & 0xFFFF
 
 
-def sunspec_register(netz_w=-3000, dc_w=8000, soc=85, akku_w=500, hersteller="Fronius"):
+def sunspec_register(netz_w=-3000, dc_w=8000, soc=85, akku_w=500, hersteller="Fronius", lade_max_w=5000):
     r = [0x5375, 0x6E53]
     name = hersteller.encode().ljust(32, b"\0")
     common = [1, 66] + [int.from_bytes(name[i:i + 2], "big") for i in range(0, 32, 2)] + [0] * 50
@@ -20,7 +20,10 @@ def sunspec_register(netz_w=-3000, dc_w=8000, soc=85, akku_w=500, hersteller="Fr
     meter[18], meter[22] = _u16(netz_w), 0
     bat = [802, 62] + [0] * 62
     bat[11], bat[56], bat[47], bat[63] = soc, 0, _u16(akku_w), 0
-    return r + common + inv + meter + bat + [0xFFFF, 0]
+    # Modell 124 (Basic Storage Controls) laut model_124.json: InWRte in 0,01 % (InOutWRte_SF = -2), 100 % = frei
+    sto = [124, 24] + [0] * 24
+    sto[2], sto[8], sto[13], sto[18], sto[22], sto[25] = lade_max_w, soc, 10000, 0, 0, _u16(-2)
+    return r + common + inv + meter + bat + sto + [0xFFFF, 0]
 
 
 class SunSpecSim:  # pymodbus-Datenblock zählt ab 1, daher 40001 = Register 40000

@@ -73,7 +73,9 @@ class Steuerung:
                "akku_kwh": float((k.get("akku") or {}).get("kwh") or 0),
                "akku_min_soc": (k.get("akku") or {}).get("min_soc", 20),
                "einspeise_limit_w": k.get("einspeise_limit_w") or STANDARD["einspeise_limit_w"],
-               "akku_laden_ab_uhr": 0}  # Ladeleistung des Akkus wird (noch) nicht begrenzt
+               "akku_laden_ab_uhr": 0}  # ohne Ladebegrenzung kann das Laden nicht verzögert werden
+        if g := self._ladegrenze():
+            cfg["akku_laden_ab_uhr"], cfg["akku_max_ladeleistung_w"] = STANDARD["akku_laden_ab_uhr"], g.lade_max_w
         v = []
         if k.get("wp"):
             v.append({"name": "waermepumpe", "titel": "Wärmepumpe", **k["wp"], "min_lauf_s": 1800, "bei_guenstig": True})
@@ -88,6 +90,30 @@ class Steuerung:
             u = urlparse(gid)
             self._sunspec[gid] = SunSpec(u.hostname, u.port or 502, int(u.path.strip("/") or 1))
         return self._sunspec[gid]
+
+    def _ladegrenze(self) -> SunSpec | None:
+        """Akku, dessen Ladeleistung gesteuert werden soll und kann."""
+        a = self.k.get("akku") or {}
+        if a.get("laden_begrenzen") and a.get("id"):
+            g = self._ss(a["id"])
+            return g if g.kann_laden_begrenzen() else None
+        return None
+
+    async def _begrenze_laden(self, e=None, probelauf=False) -> None:
+        """Ladeleistung nach Entscheidung e setzen; ohne e (Ausfall, Automatik aus, Ende) aufheben."""
+        g = self._ladegrenze()
+        if not g:
+            return
+        ziel = e["akku_ladeleistung_w"] if e and self.automatik else None
+        if ziel is not None and ziel >= g.lade_max_w:
+            ziel = None
+        if probelauf and ziel is not None:
+            _LOG.info("Probelauf: Akku-Ladeleistung würde auf %d W begrenzt", ziel)
+            ziel = None  # aufheben schadet nie
+        try:
+            await g.begrenze_laden(ziel)
+        except Exception as ex:
+            _LOG.warning("Akku-Ladebegrenzung an %s fehlgeschlagen: %s", self.k["akku"]["id"], ex)
 
     @staticmethod
     def _shelly(teil: dict) -> Shelly:
@@ -140,6 +166,7 @@ class Steuerung:
                  "hat_akku": bool(k.get("akku")), "hat_preis": bool(k.get("preis")), "zeit": time.time(),
                  "haus_w": None if pv is None or netz is None else max(0.0, pv + netz - akku_w)}
         if netz is None:
+            await self._begrenze_laden()
             self.status = {**basis, **self._text("ausfall"), "geraete": self._kacheln(None, c, zust, soc, akku_w)}
             return self.status
 
@@ -153,7 +180,9 @@ class Steuerung:
                                            "min_lauf_s": v.get("min_lauf_s", 0),
                                            "bei_guenstig": v.get("bei_guenstig", False)}
         jetzt = datetime.now()
+        c = self.logik_cfg()  # erst nach dem Lesen ist bekannt, ob der Akku die Ladeleistung begrenzen kann
         e = entscheide(m, z, c, self.h, time.time(), jetzt.hour + jetzt.minute / 60)
+        await self._begrenze_laden(e, c["probelauf"])
 
         if self.automatik:
             for v in c["verbraucher"]:
@@ -174,12 +203,16 @@ class Steuerung:
         return self.status
 
     async def lauf(self, intervall: int = 60) -> None:
-        while True:
-            try:
-                await self.zyklus()
-            except Exception:
-                _LOG.exception("Fehler im Zyklus")
-            await asyncio.sleep(intervall)
+        try:
+            while True:
+                try:
+                    await self.zyklus()
+                except Exception:
+                    _LOG.exception("Fehler im Zyklus")
+                    await self._begrenze_laden()
+                await asyncio.sleep(intervall)
+        finally:
+            await self._begrenze_laden()  # beim Beenden normal laden lassen
 
     # --- Texte ---
     def _text(self, e, m=None) -> dict:
