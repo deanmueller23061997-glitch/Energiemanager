@@ -87,7 +87,8 @@ class GoESim:
 
     def status(self):
         laedt = self.w["car"] == 2
-        return {**self.w, "nrg": [230] * 4 + [self.w["amp"] * laedt] * 3 + [0] * 4 + [self.w["amp"] * 690 * laedt] + [1] * 4}
+        nrg = [230] * 4 + [self.w["amp"] * laedt] * 3 + [0] * 4 + [self.w["amp"] * 690 * laedt] + [1] * 4
+        return {"nrg": nrg, **self.w}  # w["nrg"] überschreibt (z. B. einphasig ladendes Auto)
 
     async def start(self):
         app = web.Application()

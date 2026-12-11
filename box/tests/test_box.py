@@ -89,7 +89,7 @@ async def test_ablauf_web(geraete, tmp_path, monkeypatch):
         # Netzmessung fällt aus -> nichts schalten, Status pausiert
         await ss.stopp()
         s = await app["steuerung"].zyklus()
-        assert s["status"].startswith("Messung fehlt") and wp.befehle == [True] and klima.befehle == [True]
+        assert s["status"].startswith("Messung fehlt") and wp.befehle == [True, False] and klima.befehle == [True, False]  # Ruhezustand
         await ss.start()
 
         # Netzbezug -> nach Wartezeit (0 s) aus; WP erst nach Mindestlaufzeit
@@ -97,7 +97,7 @@ async def test_ablauf_web(geraete, tmp_path, monkeypatch):
         app["steuerung"].k["probelauf"] = False
         s = await app["steuerung"].zyklus()
         s = await app["steuerung"].zyklus()
-        assert klima.an is False and wp.an is True, s  # WP läuft mind. 30 min
+        assert klima.an is False and wp.an is False, s  # nach dem Ausfall im Normalbetrieb, Bezug schaltet nichts ein
 
         # Automatik aus -> keine Befehle
         await c.post("/api/automatik", json={"an": False})
@@ -228,16 +228,19 @@ async def test_wallbox(tmp_path, monkeypatch):
         goe.w["car"] = 1
         await ss.setze(netz_w=-8000)
         s = await st.zyklus()
-        assert len(goe.befehle) == 2 and s["geraete"][0]["text"] == "Kein Auto angesteckt"
+        assert len(goe.befehle) == 2 and s["geraete"][0]["text"] == "Kein Auto angesteckt", (goe.befehle, s["status"], s["netz_w"])
 
-        # Probelauf -> keine Befehle
+        # Probelauf -> einmal Ruhezustand (Wallbox neutral), danach keine Befehle
         goe.w["car"] = 3
         st.k["probelauf"] = True
         await st.zyklus()
-        assert len(goe.befehle) == 2 and goe.w["frc"] == 1
+        await st.zyklus()
+        assert goe.befehle[2:] == [{"frc": 0}]
 
-        # Automatik aus -> Wallbox wieder neutral (frc 0), damit sie nach eigenen Einstellungen lädt
+        # zurück in den Normalbetrieb, dann Automatik aus -> wieder neutral
         st.k["probelauf"] = False
+        await st.zyklus()
+        assert goe.befehle[-1] == {"frc": 2, "amp": 12}
         st.setze_automatik(False)
         await st.zyklus()
         assert goe.befehle[-1] == {"frc": 0}

@@ -256,7 +256,7 @@ function pruefe(i) {
 }
 function bereinigt() {
   const k = structuredClone(K);
-  if (k.akku) { k.akku.kwh = zahl(k.akku.kwh); k.akku.min_soc = zahl(k.akku.min_soc) || 20; }
+  if (k.akku) { k.akku.kwh = zahl(k.akku.kwh); k.akku.min_soc = Number.isFinite(zahl(k.akku.min_soc)) ? zahl(k.akku.min_soc) : 20; }
   if (k.wp) k.wp.leistung_w = zahl(k.wp.leistung_w);
   if (k.geraet) k.geraet.leistung_w = zahl(k.geraet.leistung_w);
   if (k.wallbox) for (const x of ["phasen", "min_a", "max_a", "netzladen_a"]) k.wallbox[x] = zahl(k.wallbox[x]) || 0;

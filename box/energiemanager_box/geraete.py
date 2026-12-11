@@ -119,7 +119,7 @@ class SunSpec:
                 if mod & 1:  # nur Bit 0 löschen, eine Entladegrenze (Bit 1) bleibt unberührt
                     await self._schreibe(c, start + STORCTL_MOD, mod & ~1)
             else:
-                prozent = round(watt / self.lade_max_w * 100 / 10 ** self._in_sf)
+                prozent = min(32767, round(min(100.0, max(0.0, watt / self.lade_max_w * 100)) / 10 ** self._in_sf))  # int16
                 await self._schreibe(c, start + INWRTE, prozent)
                 await self._schreibe(c, start + RVRTTMS, RUECKFALL_S)
                 await self._schreibe(c, start + STORCTL_MOD, mod | 1)

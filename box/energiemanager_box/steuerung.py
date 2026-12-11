@@ -23,8 +23,39 @@ def kw(w):
     return f"{abs(w) / 1000:.1f}".replace(".", ",") + " kW"
 
 
-def pruefe_konfig(k: dict) -> str | None:
-    """Fehlertext oder None."""
+SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec", "wp": "shelly", "geraet": "shelly", "wallbox": "goe"}
+
+
+def _zahl(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _id_ok(gid, schema: str) -> bool:
+    try:
+        u = urlparse(gid)
+        u.port  # wirft bei ungültigem Port
+        int(u.path.strip("/") or 0)
+        return u.scheme == schema and bool(u.hostname)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def pruefe_konfig(k) -> str | None:
+    """Fehlertext oder None. Prüft auch Typen, weil eine gespeicherte kaputte Konfiguration jeden Zyklus träfe."""
+    if not isinstance(k, dict):
+        return "Ungültige Einrichtung."
+    for teil, schema in SCHEMA.items():
+        t = k.get(teil)
+        if t is not None and (not isinstance(t, dict) or not _id_ok(t.get("id"), schema)):
+            return f"Ungültige Geräteangabe bei „{teil}“."
+    for teil, feld in (("akku", "kwh"), ("akku", "min_soc"), ("wp", "leistung_w"), ("geraet", "leistung_w"),
+                       ("wallbox", "min_a"), ("wallbox", "max_a"), ("wallbox", "netzladen_a"), ("wallbox", "phasen")):
+        if k.get(teil) and feld in k[teil] and not _zahl(k[teil][feld]):
+            return f"Bitte bei „{teil}“ eine Zahl für {feld} eintragen."
+    if k.get("einspeise_limit_w") is not None and not _zahl(k["einspeise_limit_w"]):
+        return "Die Einspeisegrenze muss eine Zahl sein."
+    if k.get("akku") and not 0 <= k["akku"].get("min_soc", 20) <= 100:
+        return "Die Notstromreserve muss zwischen 0 und 100 % liegen."
     if not (k.get("netz") or {}).get("id"):
         return "Ohne Netzmessung kann die Automatik nicht sicher arbeiten. Bitte einen Zähler auswählen."
     if k.get("akku") and not (k["akku"].get("kwh") or 0) > 0:
@@ -38,7 +69,8 @@ def pruefe_konfig(k: dict) -> str | None:
             return "Bitte bei der Wallbox 1 oder 3 Phasen und einen Ladestrom zwischen 6 und 32 A eintragen."
     if k.get("geraet") and not k["geraet"].get("name"):
         return "Bitte einen Namen für das Gerät eintragen."
-    if k.get("prognose") and not all(k["prognose"].get(x) not in (None, "") for x in ("lat", "lon", "kwp")):
+    if k.get("prognose") and not (isinstance(k["prognose"], dict)
+                                  and all(_zahl(k["prognose"].get(x)) for x in ("lat", "lon", "kwp"))):
         return "Für die Prognose bitte Standort und Anlagenleistung eintragen."
     return None
 
@@ -46,7 +78,14 @@ def pruefe_konfig(k: dict) -> str | None:
 class Steuerung:
     def __init__(self, datei: Path) -> None:
         self.datei = datei
-        self.k = {**LEER, **(json.loads(datei.read_text()) if datei.exists() else {})}
+        try:
+            gelesen = json.loads(datei.read_text()) if datei.exists() else {}
+            if pruefe_konfig(gelesen) and gelesen.get("eingerichtet"):
+                raise ValueError(pruefe_konfig(gelesen))
+        except (ValueError, OSError) as ex:  # kaputte Datei: neu einrichten statt Neustartschleife
+            _LOG.error("Einrichtung %s unlesbar (%s) – Box startet uneingerichtet", datei, ex)
+            gelesen = {}
+        self.k = {**LEER, **gelesen}
         self.h = Hysterese()
         self.seit: dict[str, float] = {}
         self.automatik = self.k.get("automatik", True)
@@ -54,25 +93,37 @@ class Steuerung:
         self.status: dict = {"status": "Noch nicht eingerichtet", "status_text": "Bitte die Einrichtung starten.",
                              "ton": "neutral", "geraete": []}
         self._sunspec: dict[str, SunSpec] = {}
-        self._task = None
+        self._ruhig = False        # Ruhezustand (Geräte wie ohne Energiemanager) schon hergestellt?
+        self._zuruecksetzen: dict = {}  # aus der Einrichtung entfernte Geräte, einmal in Ruhe versetzen
 
     # --- Konfiguration ---
     def speichere(self, neu: dict) -> None:
         # war die Ladebegrenzung aktiv und fällt jetzt weg: im nächsten Zyklus beim alten Gerät aufheben
-        self._alte_grenze = self._ladegrenze() if self.k.get("eingerichtet") else None
+        try:
+            self._alte_grenze = self._ladegrenze() if self.k.get("eingerichtet") else None
+        except Exception:
+            self._alte_grenze = None
+        for teil in ("wp", "geraet", "wallbox"):  # abgewählte oder ersetzte Geräte nicht im gesteuerten Zustand lassen
+            alt = self.k.get(teil)
+            if alt and (neu.get(teil) or {}).get("id") != alt.get("id"):
+                self._zuruecksetzen[teil] = alt
         self.k = {**LEER, **neu, "eingerichtet": True, "automatik": self.automatik}
-        self.datei.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.datei.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.k, ensure_ascii=False, indent=2))
-        tmp.replace(self.datei)  # atomar, keine halbe Datei bei Stromausfall
+        self._schreibe()
         self._sunspec.clear()
+        self._ruhig = False
         self.h = Hysterese()
 
     def setze_automatik(self, an: bool) -> None:
         self.automatik = an
         self.k["automatik"] = an
         if self.datei.exists():
-            self.datei.write_text(json.dumps(self.k, ensure_ascii=False, indent=2))
+            self._schreibe()
+
+    def _schreibe(self) -> None:
+        self.datei.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.datei.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.k, ensure_ascii=False, indent=2))
+        tmp.replace(self.datei)  # atomar, keine halbe Datei bei Stromausfall
 
     def logik_cfg(self) -> dict:
         k = self.k
@@ -101,9 +152,12 @@ class Steuerung:
     def _ladegrenze(self) -> SunSpec | None:
         """Akku, dessen Ladeleistung gesteuert werden soll und kann."""
         a = self.k.get("akku") or {}
-        if a.get("laden_begrenzen") and a.get("id"):
-            g = self._ss(a["id"])
-            return g if g.kann_laden_begrenzen() else None
+        try:
+            if a.get("laden_begrenzen") and a.get("id"):
+                g = self._ss(a["id"])
+                return g if g.kann_laden_begrenzen() else None
+        except Exception as ex:
+            _LOG.warning("Ladebegrenzung nicht nutzbar: %s", ex)
         return None
 
     async def _begrenze_laden(self, e=None, probelauf=False) -> None:
@@ -121,6 +175,24 @@ class Steuerung:
             await g.begrenze_laden(ziel)
         except Exception as ex:
             _LOG.warning("Akku-Ladebegrenzung an %s fehlgeschlagen: %s", self.k["akku"]["id"], ex)
+
+    async def _ruhe(self, teile: dict | None = None) -> None:
+        """Sicherer Grundzustand: Geräte verhalten sich wie ohne Energiemanager.
+        Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Normalbetrieb), Wallbox neutral (frc 0)."""
+        teile = self.k if teile is None else teile
+        if teile is self.k:
+            await self._begrenze_laden()
+        for teil in ("wp", "geraet"):
+            if v := teile.get(teil):
+                try:
+                    await self._shelly(v).schalte(False)
+                except Exception as ex:
+                    _LOG.warning("%s nicht in Ruhe versetzt: %s", v.get("id"), ex)
+        if wb := teile.get("wallbox"):
+            try:
+                await GoE(urlparse(wb["id"]).netloc).freigeben()
+            except Exception as ex:
+                _LOG.warning("Wallbox %s nicht freigegeben: %s", wb.get("id"), ex)
 
     @staticmethod
     def _shelly(teil: dict) -> Shelly:
@@ -153,6 +225,9 @@ class Steuerung:
                     await alt.begrenze_laden(None)
                 except Exception as ex:
                     _LOG.warning("Aufheben der alten Ladebegrenzung fehlgeschlagen: %s", ex)
+        if self._zuruecksetzen:
+            weg, self._zuruecksetzen = self._zuruecksetzen, {}
+            await self._ruhe(weg)
         cache: dict = {}
         nw = await self._wert(k["netz"], cache)
         netz = nw.get(k["netz"].get("wert", "netz_w")) if nw else None
@@ -188,7 +263,9 @@ class Steuerung:
                  "hat_akku": bool(k.get("akku")), "hat_preis": bool(k.get("preis")), "zeit": time.time(),
                  "haus_w": None if pv is None or netz is None else max(0.0, pv + netz - akku_w)}
         if netz is None:
-            await self._begrenze_laden()
+            if not self._ruhig:  # ohne Messung nichts weiterlaufen lassen, was Netzbezug verursachen kann
+                await self._ruhe()
+                self._ruhig = True
             self.status = {**basis, **self._text("ausfall"), "geraete": self._kacheln(None, c, zust, soc, akku_w)}
             return self.status
 
@@ -197,19 +274,29 @@ class Steuerung:
         zw = zust.get("wallbox")
         if zw:  # nur ein tatsächlich ladendes Auto zählt als Verbrauch; ein volles Auto blockiert sonst andere Geräte
             zw["an"] = zw["frc"] == 2 and zw["laedt"]
-        z = {"verbraucher": {}, "wallbox": {**wb, **zw, "ampere": zw["ampere"] or 0, "seit": self.seit.get(wb["id"], 0)}
+            if zw["an"] and zw.get("leistung_w") and zw["ampere"]:  # einphasig ladendes Auto an 3-phasiger Box
+                zw["phasen"] = max(1, min(3, round(zw["leistung_w"] / (zw["ampere"] * SPANNUNG))))
+        z = {"verbraucher": {}, "wallbox": {**wb, **zw, "ampere": zw["ampere"] or 0, "seit": self.seit.get(wb["id"], 0),
+                                            "phasen": zw.get("phasen", wb["phasen"])}
              if zw else None}
         for v in c["verbraucher"]:
             an, ist = zust[v["name"]] or (False, None)
             z["verbraucher"][v["name"]] = {"an": an, "seit": self.seit.get(v["id"], 0), "leistung_w": v["leistung_w"],
-                                           "ist_w": (ist if ist is not None else v["leistung_w"]) if an else 0.0,
+                                           # SG-Ready-Relais misst die WP nicht; 0 W ist bei Steckdosen kein Messwert
+                                           "ist_w": (v["leistung_w"] if v["name"] == "waermepumpe" or not ist
+                                                     else ist) if an else 0.0,
                                            "min_lauf_s": v.get("min_lauf_s", 0),
                                            "bei_guenstig": v.get("bei_guenstig", False)}
         jetzt = datetime.now()
         c = self.logik_cfg()  # erst nach dem Lesen ist bekannt, ob der Akku die Ladeleistung begrenzen kann
         e = entscheide(m, z, c, self.h, time.time(), jetzt.hour + jetzt.minute / 60)
-        await self._begrenze_laden(e, c["probelauf"])
+        await self._begrenze_laden(e if soc is not None or not k.get("akku") else None, c["probelauf"])
 
+        if self.automatik and not c["probelauf"]:
+            self._ruhig = False
+        elif not self._ruhig:  # Automatik aus oder Probelauf: einmal Ruhezustand herstellen
+            await self._ruhe()
+            self._ruhig = True
         if self.automatik:
             for v in c["verbraucher"]:
                 soll = e["verbraucher"][v["name"]]
@@ -224,7 +311,7 @@ class Steuerung:
                 except Exception as ex:
                     _LOG.warning("Schalten von %s fehlgeschlagen: %s", v["id"], ex)
             a = e["wallbox_a"]
-            if zw and (zw["frc"] != (2 if a else 1) or (a and zw["ampere"] != a)):
+            if zw and (zw["frc"] != (2 if a else 1) or (a and abs((zw["ampere"] or 0) - a) >= 2)):  # Totzone schont die Wallbox
                 if bool(a) != zw["an"]:
                     self.seit[wb["id"]] = time.time()
                 if c["probelauf"]:
@@ -234,12 +321,6 @@ class Steuerung:
                         await GoE(urlparse(wb["id"]).netloc).setze(bool(a), a)
                     except Exception as ex:
                         _LOG.warning("Schalten der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
-
-        elif zw and zw["frc"] != 0 and not c["probelauf"]:  # Automatik aus: Wallbox wieder sich selbst überlassen
-            try:
-                await GoE(urlparse(wb["id"]).netloc).freigeben()
-            except Exception as ex:
-                _LOG.warning("Freigeben der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
 
         self.status = {**basis, **self._text(e, m), "preismodus": e["preismodus"], "ueberschuss_w": e["verfuegbar_w"],
                        "geraete": self._kacheln(e, c, zust, soc, akku_w)}
@@ -252,10 +333,14 @@ class Steuerung:
                     await self.zyklus()
                 except Exception:
                     _LOG.exception("Fehler im Zyklus")
-                    await self._begrenze_laden()
+                    try:
+                        await self._ruhe()
+                    except Exception:
+                        _LOG.exception("Ruhezustand nicht hergestellt")
+                    self._ruhig = True
                 await asyncio.sleep(intervall)
         finally:
-            await self._begrenze_laden()  # beim Beenden normal laden lassen
+            await self._ruhe()  # beim Beenden alles wie ohne Energiemanager
 
     # --- Texte ---
     def _text(self, e, m=None) -> dict:

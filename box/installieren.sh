@@ -7,11 +7,15 @@ apt-get update -qq && apt-get install -y -qq python3-venv avahi-daemon >/dev/nul
 id energie >/dev/null 2>&1 || useradd --system --home /var/lib/energiemanager --create-home energie
 V=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' energiemanager_box/__init__.py)
 # Jede Version in eigenem Ordner; "aktuell" zeigt auf die laufende (Updates schalten nur den Symlink um).
-mkdir -p "$ZIEL/versionen/$V" && cp -r energiemanager_box requirements.txt "$ZIEL/versionen/$V"/
+mkdir -p "$ZIEL/versionen"
+rm -rf "$ZIEL/versionen/$V"   # nie in einen vom Dienst vorbereiteten Pfad (z. B. Symlink) kopieren
+mkdir "$ZIEL/versionen/$V" && cp -r energiemanager_box requirements.txt "$ZIEL/versionen/$V"/
 ln -sfn "versionen/$V" "$ZIEL/aktuell"
-# Der Dienst darf neue Versionen ablegen und umschalten, die venv bleibt root-eigen.
+# Der Dienst darf neue Versionen ablegen und umschalten. Die venv liegt außerhalb und gehört root;
+# installiert wird nur aus diesem Installationsordner, nie aus Dateien, die der Dienst ändern kann.
 chown energie "$ZIEL" "$ZIEL/versionen"
-python3 -m venv "$ZIEL/venv" && "$ZIEL/venv/bin/pip" install -q -r "$ZIEL/aktuell/requirements.txt"
+VENV=/opt/energiemanager-venv
+python3 -m venv --clear "$VENV" && "$VENV/bin/pip" install -q -r requirements.txt
 cat > /etc/systemd/system/energiemanager.service <<UNIT
 [Unit]
 Description=Energiemanager
@@ -21,7 +25,7 @@ Wants=network-online.target
 [Service]
 User=energie
 WorkingDirectory=$ZIEL/aktuell
-ExecStart=$ZIEL/venv/bin/python -m energiemanager_box --port 80 --daten /var/lib/energiemanager
+ExecStart=/opt/energiemanager-venv/bin/python -m energiemanager_box --port 80 --daten /var/lib/energiemanager
 Environment=EM_INSTALLATION=$ZIEL
 # Update-Quelle (signierte update.json); leer = keine Updates:
 Environment=EM_UPDATE_URL=

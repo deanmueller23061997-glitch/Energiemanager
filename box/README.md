@@ -25,6 +25,10 @@ docker run -d --network host -v energiemanager:/daten --restart unless-stopped e
 ```
 Dann `http://<IP-des-Servers>:8080`. Den Einrichtungscode zeigt `docker logs <container>`.
 
+## Ruhezustand
+
+Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt der Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf; eine gerade pausierte go-e-Wallbox bleibt bis zum Neustart der Box pausiert.
+
 ## Sicherheit
 
 - **Einrichtungscode:** Das erste Passwort lässt sich nur mit dem Einrichtungscode setzen (12 Zeichen, z. B. `K7QF-M2XA-9TRD`), sonst könnte jeder im Heimnetz die Box übernehmen. Die Box erzeugt ihn beim ersten Start, schreibt ihn ins Log und nach `<daten>/einrichtungscode.txt` (nur für den Dienst lesbar) und löscht die Datei, sobald das Passwort gesetzt ist.
