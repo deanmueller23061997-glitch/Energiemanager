@@ -205,6 +205,10 @@ class GoE:
         # frc 2 = Laden erzwingen, 1 = Laden sperren (0 neutral würde beim Anstecken ungesteuert laden)
         await self._get("/api/set", frc=2 if laden else 1, **({"amp": int(ampere)} if laden and ampere else {}))
 
+    async def freigeben(self) -> None:
+        """frc 0: Wallbox lädt wieder nach ihren eigenen Einstellungen (Automatik aus)."""
+        await self._get("/api/set", frc=0)
+
 
 def eigenes_netz() -> ipaddress.IPv4Network:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

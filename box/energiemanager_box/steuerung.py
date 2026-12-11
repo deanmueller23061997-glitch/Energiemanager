@@ -195,8 +195,8 @@ class Steuerung:
         m = {"netz_w": netz, "akku_w": akku_w, "soc": soc if soc is not None else 100.0, "prognose_rest_kwh": prog,
              "preis_ct": preis, "preis_mittel_ct": None}
         zw = zust.get("wallbox")
-        if zw:  # als eingeschaltet gilt die Freigabe durch uns, auch wenn das Auto gerade pausiert
-            zw["an"] = zw["frc"] == 2 and zw["verbunden"]
+        if zw:  # nur ein tatsächlich ladendes Auto zählt als Verbrauch; ein volles Auto blockiert sonst andere Geräte
+            zw["an"] = zw["frc"] == 2 and zw["laedt"]
         z = {"verbraucher": {}, "wallbox": {**wb, **zw, "ampere": zw["ampere"] or 0, "seit": self.seit.get(wb["id"], 0)}
              if zw else None}
         for v in c["verbraucher"]:
@@ -234,6 +234,12 @@ class Steuerung:
                         await GoE(urlparse(wb["id"]).netloc).setze(bool(a), a)
                     except Exception as ex:
                         _LOG.warning("Schalten der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
+
+        elif zw and zw["frc"] != 0 and not c["probelauf"]:  # Automatik aus: Wallbox wieder sich selbst überlassen
+            try:
+                await GoE(urlparse(wb["id"]).netloc).freigeben()
+            except Exception as ex:
+                _LOG.warning("Freigeben der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
 
         self.status = {**basis, **self._text(e, m), "preismodus": e["preismodus"], "ueberschuss_w": e["verfuegbar_w"],
                        "geraete": self._kacheln(e, c, zust, soc, akku_w)}

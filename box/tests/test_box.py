@@ -236,6 +236,13 @@ async def test_wallbox(tmp_path, monkeypatch):
         await st.zyklus()
         assert len(goe.befehle) == 2 and goe.w["frc"] == 1
 
+        # Automatik aus -> Wallbox wieder neutral (frc 0), damit sie nach eigenen Einstellungen lädt
+        st.k["probelauf"] = False
+        st.setze_automatik(False)
+        await st.zyklus()
+        assert goe.befehle[-1] == {"frc": 0}
+        st.setze_automatik(True)
+
         # Wallbox weg -> Kachel, kein Absturz
         await goe.stopp()
         s = await st.zyklus()
