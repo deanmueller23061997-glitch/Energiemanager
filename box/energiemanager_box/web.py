@@ -14,7 +14,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import update
+from . import mqtt, update
 from .geraete import suche
 from .steuerung import Steuerung, pruefe_konfig
 
@@ -95,6 +95,7 @@ class Sperre:
 def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = None,
              scan_ports: tuple[int, int] = (502, 80)) -> web.Application:
     st = Steuerung(daten / "konfig.json")
+    mq = mqtt.Mqtt(st, daten)
     zg = Zugang(daten / "zugang.json")
     sp = Sperre()
     code_datei = daten / "einrichtungscode.txt"
@@ -165,13 +166,19 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
         return web.json_response(st.status)
 
     async def konfig_holen(req):
-        return web.json_response(st.k)
+        k = st.k
+        if (k.get("mqtt") or {}).get("passwort"):  # Passwort verlässt die Box nie
+            k = {**k, "mqtt": {**k["mqtt"], "passwort": mqtt.MASKE}}
+        return web.json_response(k)
 
     async def konfig_setzen(req):
         neu = await req.json()
-        if fehler := pruefe_konfig(neu):
+        if fehler := pruefe_konfig(neu) or mqtt.pruefe(neu):
             return web.json_response({"fehler": fehler}, status=400)
+        if neu.get("mqtt") and neu["mqtt"].get("passwort") in (None, "", mqtt.MASKE):  # Web-App kennt es nicht
+            neu["mqtt"]["passwort"] = (st.k.get("mqtt") or {}).get("passwort", "")
         st.speichere(neu)
+        await mq.neu_starten()
         await st.zyklus()
         return web.json_response({"ok": True, "status": st.status})
 
@@ -211,13 +218,16 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
 
     async def start(app):
         app["lauf"] = asyncio.create_task(st.lauf(intervall))
+        mq.start()
 
     async def stopp(app):
+        await mq.stopp()
         app["lauf"].cancel()
         await asyncio.wait([app["lauf"]], timeout=5)  # Steuerschleife hebt dabei die Akku-Ladebegrenzung auf
 
     app.on_startup.append(start)
     app.on_cleanup.append(stopp)
     app["steuerung"] = st
+    app["mqtt"] = mq
     app["neustart"] = lambda: os.kill(os.getpid(), signal.SIGTERM)
     return app

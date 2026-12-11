@@ -55,6 +55,7 @@ class Steuerung:
                              "ton": "neutral", "geraete": []}
         self._sunspec: dict[str, SunSpec] = {}
         self._task = None
+        self.nach_zyklus: list = []  # Rückrufe mit dem neuen Status, z. B. MQTT
 
     # --- Konfiguration ---
     def speichere(self, neu: dict) -> None:
@@ -141,6 +142,15 @@ class Steuerung:
 
     # --- Zyklus ---
     async def zyklus(self) -> dict:
+        s = await self._zyklus()
+        for f in self.nach_zyklus:
+            try:
+                f(s)
+            except Exception:  # Zusatzfunktionen dürfen die Steuerung nie stören
+                _LOG.exception("Fehler nach dem Zyklus")
+        return s
+
+    async def _zyklus(self) -> dict:
         k, c = self.k, self.logik_cfg()
         if not k.get("eingerichtet"):
             return self.status

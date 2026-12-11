@@ -41,6 +41,20 @@
     },
     {
       "type": "library",
+      "name": "aiomqtt",
+      "version": "2.5.1",
+      "purl": "pkg:pypi/aiomqtt@2.5.1",
+      "bom-ref": "pkg:pypi/aiomqtt@2.5.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD License"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "aiosignal",
       "version": "1.4.0",
       "purl": "pkg:pypi/aiosignal@1.4.0",
@@ -125,6 +139,20 @@
         {
           "license": {
             "name": "Apache License 2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "paho-mqtt",
+      "version": "2.1.0",
+      "purl": "pkg:pypi/paho-mqtt@2.1.0",
+      "bom-ref": "pkg:pypi/paho-mqtt@2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "OSI Approved"
           }
         }
       ]
