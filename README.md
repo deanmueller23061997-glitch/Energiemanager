@@ -1,4 +1,11 @@
-# Energiemanager für Home Assistant (Version 2)
+# Energiemanager
+
+Zwei Varianten mit derselben Regellogik:
+
+- **Home-Assistant-Integration** (dieser Ordner `custom_components`, Installation über HACS) – siehe unten
+- **Eigenständige Box ohne Home Assistant** – siehe [`box/README.md`](box/README.md)
+
+## Home-Assistant-Integration (Version 2)
 
 Regelbasierter Energiemanager: nutzt PV-Überschuss für Wärmepumpe (SG Ready), Wallbox und weitere Geräte, lädt den Akku vorausschauend und reagiert auf den Börsenstrompreis. Herstellerneutral, alles lokal.
 

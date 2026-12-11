@@ -1,0 +1,201 @@
+"""Gerätetreiber (lokal, ohne Cloud) und Netzwerksuche.
+
+SunSpec über Modbus TCP: Wechselrichter, Zähler, Speicher vieler Hersteller (Fronius, SMA, Kostal, SolarEdge …).
+Shelly: Relais und Schaltsteckdosen über die lokale HTTP-Schnittstelle (Gen1 und Gen2+).
+Registerlagen laut SunSpec-Modelldefinitionen (pysunspec2), Offsets ab Modellbeginn inkl. ID und L.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import socket
+
+import aiohttp
+from pymodbus.client import AsyncModbusTcpClient
+
+_LOG = logging.getLogger(__name__)
+
+SUNS = (0x5375, 0x6E53)  # "SunS"
+BASIS = (40000, 0, 50000)
+# Modell -> {Wert: (Offset, SF-Offset)}
+MODELLE = {
+    **{m: {"ac_w": (14, 15), "dc_w": (31, 32)} for m in (101, 102, 103)},   # Wechselrichter
+    **{m: {"netz_w": (18, 22)} for m in (201, 202, 203, 204)},             # Zähler
+    124: {"soc": (8, 22)},                                                 # Speicher (alt)
+    802: {"soc": (11, 56), "akku_w": (47, 63)},                            # Batterie
+}
+NAN16 = (0x8000, 0xFFFF)
+
+
+def _s16(v: int) -> int:
+    return v - 0x10000 if v >= 0x8000 else v
+
+
+class SunSpec:
+    """Ein SunSpec-Gerät. Merkt sich die Lage der Modelle nach dem ersten Lesen."""
+
+    def __init__(self, host: str, port: int = 502, unit: int = 1) -> None:
+        self.host, self.port, self.unit = host, port, unit
+        self.modelle: dict[int, int] = {}  # Modell-ID -> Startadresse
+        self.hersteller = ""
+
+    async def _lies(self, c, adr, n):
+        r = await c.read_holding_registers(adr, count=n, device_id=self.unit)
+        if r.isError():
+            raise IOError(f"Modbus-Fehler bei {adr}")
+        return r.registers
+
+    async def erkunde(self, c=None) -> bool:
+        eigen = c is None
+        if eigen:
+            c = AsyncModbusTcpClient(self.host, port=self.port, timeout=2, retries=0)
+            if not await c.connect():
+                return False
+        try:
+            for b in BASIS:
+                try:
+                    if tuple(await self._lies(c, b, 2)) != SUNS:
+                        continue
+                except (IOError, Exception):
+                    continue
+                adr, self.modelle = b + 2, {}
+                for _ in range(40):
+                    mid, ln = await self._lies(c, adr, 2)
+                    if mid == 0xFFFF:
+                        break
+                    self.modelle[mid] = adr
+                    if mid == 1:  # Common: Hersteller als Text
+                        regs = await self._lies(c, adr + 2, 16)
+                        self.hersteller = b"".join(r.to_bytes(2, "big") for r in regs).rstrip(b"\0").decode(
+                            "ascii", "ignore").strip()
+                    adr += 2 + ln
+                return True
+            return False
+        finally:
+            if eigen:
+                c.close()
+
+    def angebot(self) -> list[str]:
+        """Welche Werte das Gerät liefern kann."""
+        return sorted({w for m in self.modelle if m in MODELLE for w in MODELLE[m]})
+
+    async def werte(self) -> dict[str, float]:
+        c = AsyncModbusTcpClient(self.host, port=self.port, timeout=3, retries=1)
+        if not await c.connect():
+            raise IOError(f"{self.host} nicht erreichbar")
+        try:
+            if not self.modelle and not await self.erkunde(c):
+                raise IOError(f"{self.host} spricht kein SunSpec")
+            out = {}
+            for mid, start in self.modelle.items():
+                for name, (o, so) in MODELLE.get(mid, {}).items():
+                    regs = await self._lies(c, start, max(o, so) + 1)
+                    roh, sf = regs[o], _s16(regs[so])
+                    if roh in NAN16 or regs[so] == 0x8000:
+                        continue
+                    wert = (roh if name == "soc" else _s16(roh)) * 10 ** sf
+                    out.setdefault(name, wert)
+            return out
+        finally:
+            c.close()
+
+
+class Shelly:
+    """Shelly-Relais/Steckdose. gen 1: /relay, gen 2+: RPC."""
+
+    def __init__(self, host: str, kanal: int = 0, gen: int = 2) -> None:
+        self.host, self.kanal, self.gen = host, kanal, gen
+
+    async def _get(self, pfad, **params):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
+            async with s.get(f"http://{self.host}{pfad}", params=params) as r:
+                r.raise_for_status()
+                return await r.json(content_type=None)
+
+    async def zustand(self) -> tuple[bool, float | None]:
+        if self.gen >= 2:
+            d = await self._get("/rpc/Switch.GetStatus", id=self.kanal)
+            return bool(d.get("output")), d.get("apower")
+        d = await self._get(f"/relay/{self.kanal}")
+        st = await self._get("/status")
+        meters = st.get("meters") or [{}]
+        return bool(d.get("ison")), meters[min(self.kanal, len(meters) - 1)].get("power")
+
+    async def schalte(self, an: bool) -> None:
+        if self.gen >= 2:
+            await self._get("/rpc/Switch.Set", id=self.kanal, on="true" if an else "false")
+        else:
+            await self._get(f"/relay/{self.kanal}", turn="on" if an else "off")
+
+
+def eigenes_netz() -> ipaddress.IPv4Network:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # sendet nichts, ermittelt nur die eigene Adresse
+        ip = s.getsockname()[0]
+    except OSError:
+        ip = "127.0.0.1"
+    finally:
+        s.close()
+    return ipaddress.ip_network(f"{ip}/24", strict=False)
+
+
+async def _offen(host, port, t=0.6) -> bool:
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), t)
+        w.close()
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+async def _pruefe_shelly(host, port):
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1.5)) as s:
+            async with s.get(f"http://{host}:{port}/shelly") as r:
+                d = await r.json(content_type=None)
+    except Exception:
+        return None
+    gen = d.get("gen", 1)
+    name = d.get("name") or d.get("model") or d.get("type") or "Shelly"
+    kanaele = d.get("num_outputs", 1)
+    if not (gen >= 2 or "type" in d):
+        return None
+    ergebnis = []
+    for k in range(max(1, kanaele)):
+        sh = Shelly(f"{host}:{port}" if port != 80 else host, k, gen)
+        try:
+            an, w = await sh.zustand()
+        except Exception:
+            continue
+        ergebnis.append({"art": "shelly", "id": f"shelly://{sh.host}/{k}", "host": sh.host, "kanal": k, "gen": gen,
+                         "name": f"{name} – Kanal {k + 1}" if kanaele > 1 else name, "an": an, "leistung_w": w})
+    return ergebnis
+
+
+async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_port: int = 80) -> list[dict]:
+    """Sucht im Heimnetz nach SunSpec-Geräten und Shellys. Dauert wenige Sekunden."""
+    hosts = hosts or [str(h) for h in eigenes_netz().hosts()]
+    sem = asyncio.Semaphore(64)
+    funde: list[dict] = []
+
+    async def ein_host(h):
+        async with sem:
+            if await _offen(h, modbus_port):
+                for unit in (1, 126, 0):  # gängige Geräteadressen
+                    g = SunSpec(h, modbus_port, unit)
+                    try:
+                        if await g.erkunde():
+                            werte = await g.werte()
+                            funde.append({"art": "sunspec", "id": f"sunspec://{h}:{modbus_port}/{unit}", "host": h,
+                                          "port": modbus_port, "unit": unit, "name": g.hersteller or "SunSpec-Gerät",
+                                          "angebot": g.angebot(), "werte": werte})
+                            break
+                    except Exception as e:  # Gerät antwortet, aber nicht wie erwartet
+                        _LOG.debug("SunSpec %s/%s: %s", h, unit, e)
+            if await _offen(h, http_port):
+                funde.extend(await _pruefe_shelly(h, http_port) or [])
+
+    await asyncio.gather(*(ein_host(h) for h in hosts))
+    return sorted(funde, key=lambda f: (f["art"] != "sunspec", f["id"]))

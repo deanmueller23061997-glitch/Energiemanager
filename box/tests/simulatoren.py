@@ -1,0 +1,73 @@
+"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2."""
+from __future__ import annotations
+
+from aiohttp import web
+from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
+from pymodbus.server import ModbusTcpServer
+
+
+def _u16(v):
+    return v & 0xFFFF
+
+
+def sunspec_register(netz_w=-3000, dc_w=8000, soc=85, akku_w=500, hersteller="Fronius"):
+    r = [0x5375, 0x6E53]
+    name = hersteller.encode().ljust(32, b"\0")
+    common = [1, 66] + [int.from_bytes(name[i:i + 2], "big") for i in range(0, 32, 2)] + [0] * 50
+    inv = [103, 50] + [0] * 50
+    inv[14], inv[15], inv[31], inv[32] = _u16(dc_w - 300), 0, _u16(dc_w), 0
+    meter = [203, 105] + [0] * 105
+    meter[18], meter[22] = _u16(netz_w), 0
+    bat = [802, 62] + [0] * 62
+    bat[11], bat[56], bat[47], bat[63] = soc, 0, _u16(akku_w), 0
+    return r + common + inv + meter + bat + [0xFFFF, 0]
+
+
+class SunSpecSim:  # pymodbus-Datenblock zählt ab 1, daher 40001 = Register 40000
+    def __init__(self, host="127.0.0.3", port=5020, **werte):
+        self.host, self.port = host, port
+        self.block = ModbusSequentialDataBlock(40001, sunspec_register(**werte))
+        self.ctx = ModbusServerContext(devices={1: ModbusDeviceContext(hr=self.block)}, single=False)
+        self.server = None
+
+    async def setze(self, **werte):
+        """Neue Messwerte über Modbus-Schreibzugriffe einspielen (wie ein echtes Gerät, das sich ändert)."""
+        from pymodbus.client import AsyncModbusTcpClient
+        regs = sunspec_register(**werte)
+        c = AsyncModbusTcpClient(self.host, port=self.port)
+        await c.connect()
+        for i in range(0, len(regs), 100):
+            await c.write_registers(40000 + i, regs[i:i + 100], device_id=1)
+        c.close()
+
+    async def start(self):
+        self.server = ModbusTcpServer(self.ctx, address=(self.host, self.port))
+        await self.server.listen()
+
+    async def stopp(self):
+        await self.server.shutdown()
+
+
+class ShellySim:
+    def __init__(self, host, port=8081, name="Shelly Plus 1", apower=0.0):
+        self.host, self.port, self.name, self.an, self.apower, self.befehle = host, port, name, False, apower, []
+
+    async def start(self):
+        app = web.Application()
+        app.add_routes([
+            web.get("/shelly", lambda r: web.json_response({"id": "shellyplus1-abc", "gen": 2, "name": self.name,
+                                                            "model": "SNSW-001X16EU"})),
+            web.get("/rpc/Switch.GetStatus", lambda r: web.json_response(
+                {"id": 0, "output": self.an, "apower": self.apower if self.an else 0.0})),
+            web.get("/rpc/Switch.Set", self._set)])
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, self.host, self.port).start()
+
+    async def _set(self, r):
+        self.an = r.query["on"] == "true"
+        self.befehle.append(self.an)
+        return web.json_response({"was_on": not self.an})
+
+    async def stopp(self):
+        await self.runner.cleanup()

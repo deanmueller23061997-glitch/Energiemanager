@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Energiemanager</title>
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Energie">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f7,#0f1115);--karte:light-dark(#fff,#181b21);--ink:light-dark(#16181d,#e9ebef);--mut:light-dark(#646b76,#99a0ab);--linie:light-dark(#e3e6ea,#2a2e36);--blau:#4f7cff;--sonne:#f2a900;--akku:#1fa99a;--rot:#e5484d;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 2px 14px}
+.marke{display:flex;gap:10px;align-items:center;font-weight:650;letter-spacing:-.01em}.marke svg{width:26px;height:26px}
+.karte{background:var(--karte);border:1px solid var(--linie);border-radius:16px;padding:18px;margin-bottom:12px}
+h1{font-size:26px;line-height:1.15;margin:0 0 6px;letter-spacing:-.02em}h2{font-size:20px;line-height:1.25;margin:0;font-weight:620}
+p{margin:0}.mut{color:var(--mut)}.klein{font-size:14px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border-radius:12px;min-height:46px;padding:0 16px;border:1px solid var(--linie);background:var(--karte);font-weight:560}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}button.flach{border:0;background:none;color:var(--blau);padding:0 6px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
+label{display:grid;gap:6px;font-weight:560;font-size:15px;margin-top:14px}
+input,select{min-height:48px;font-size:16px;padding:8px 12px;border-radius:12px;border:1px solid var(--linie);background:var(--bg);width:100%}
+.hinweis{font-weight:400;font-size:13px;color:var(--mut)}.ok{font-weight:400;font-size:13px;color:var(--akku)}.fehler{color:var(--rot);font-size:14px;margin-top:12px}
+.zeilefeld{display:flex;align-items:center;gap:10px;font-weight:400;min-height:44px;margin-top:10px}.zeilefeld input{width:22px;height:22px;min-height:0;accent-color:var(--blau)}
+.nav{display:flex;gap:10px;margin-top:20px}.nav button{flex:1}
+.schritt{font:500 12px var(--mono);color:var(--mut);display:flex;justify-content:space-between;margin-bottom:10px}
+.balken{height:4px;border-radius:2px;background:var(--linie);margin-bottom:16px;overflow:hidden}.balken i{display:block;height:100%;background:var(--blau);transition:width .3s}
+.liste>div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--linie)}.liste>div:last-child{border-bottom:0}
+.liste small{display:block;color:var(--mut);font-size:13px}
+.fund{font:500 12px var(--mono);padding:4px 8px;border-radius:6px;border:1px solid var(--linie);white-space:nowrap}
+.fund.ja{border-color:var(--akku);color:var(--akku)}
+.puls{width:10px;height:10px;border-radius:50%;flex:none;margin-top:8px;background:var(--ton,#8a8f98);box-shadow:0 0 0 4px color-mix(in srgb,var(--ton,#8a8f98) 22%,transparent);animation:p 2.4s ease-in-out infinite}
+@keyframes p{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--ton,#8a8f98) 8%,transparent)}}
+.kopf{display:flex;gap:12px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;font:500 12px/1 var(--mono);padding:6px 9px;border-radius:6px;border:1px solid var(--linie)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--c,#8a8f98)}.chip.probe{border-style:dashed}
+.fluss{width:100%;height:auto;display:block}.fluss .pkt{fill:var(--linie)}
+.bahn{fill:none;stroke:var(--c);stroke-width:1.6;opacity:.6}.bahn.ruhe{stroke:var(--linie);stroke-dasharray:2 4;opacity:1}
+.kn{fill:var(--karte);stroke:var(--c);stroke-width:1.6}.spur{fill:none;stroke:var(--linie);stroke-width:3}.soc{fill:none;stroke-width:3;stroke-linecap:round}
+.w{font:600 13px var(--mono);text-anchor:middle;fill:var(--ink)}.e{font:9px var(--mono);text-anchor:middle;fill:var(--mut)}
+.t{font-size:12px;font-weight:600;text-anchor:middle;fill:var(--ink)}.z{font:10px var(--mono);text-anchor:middle;fill:var(--mut)}
+.haus{fill:var(--karte);stroke:var(--ink);stroke-width:1.4}.hi{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.dev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--linie)}.dev:last-child{border-bottom:0}
+.dev b{display:block;font-weight:600;font-size:15px}.dev span{font-size:13px;color:var(--mut)}
+.pille{font:500 11px/1 var(--mono);padding:6px 8px;border-radius:5px;border:1px solid var(--linie);color:var(--mut);white-space:nowrap}
+.pille.an{border-color:var(--sonne);color:light-dark(#9a6b00,#f2c14e);background:color-mix(in srgb,var(--sonne) 12%,transparent)}
+.pille.netz{border-color:var(--blau);color:var(--blau);background:color-mix(in srgb,var(--blau) 12%,transparent)}
+.pille.fehler{border-color:var(--rot);color:var(--rot)}
+.fuss{display:flex;justify-content:space-between;align-items:center}
+.sw{display:inline-flex;align-items:center;gap:10px;border:0;background:none;padding:0 4px}
+.sw i{width:40px;height:24px;border-radius:12px;background:var(--linie);position:relative;transition:background .2s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .2s}
+.sw[aria-checked=true] i{background:var(--akku)}.sw[aria-checked=true] i::after{left:19px}
+.lauf{font:500 12px var(--mono);color:var(--mut)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<header><div class="marke"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M17 6 10 18h6l-1 8 7-12h-6z" fill="#f2a900"/></svg>Energiemanager</div>
+<button class="flach" id="kopfknopf" hidden>Geräte</button></header>
+<div id="ansicht"></div>
+</main>
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const kw = (w) => (w == null || isNaN(w) ? "—" : (Math.abs(w) / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+const W = (w) => (w == null ? "—" : Math.round(w).toLocaleString("de-DE") + " W");
+const api = async (pfad, opt = {}) => {
+  const r = await fetch(pfad, { ...opt, headers: { "Content-Type": "application/json" }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (r.status === 401 && pfad !== "/api/anmelden") { zeigeAnmeldung(); throw new Error("401"); }
+  const d = r.headers.get("content-type")?.includes("json") ? await r.json() : {};
+  if (!r.ok) throw Object.assign(new Error(d.fehler || "Fehler"), { d });
+  return d;
+};
+
+let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null;
+const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Weiteres Gerät", "Probelauf"];
+const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly");
+const fund = (id) => FUNDE.find((f) => f.id === id);
+
+/* ---------- Anmeldung ---------- */
+async function start() {
+  const s = await (await fetch("/api/sitzung")).json();
+  if (!s.passwort_gesetzt) return zeigePasswort();
+  if (!s.angemeldet) return zeigeAnmeldung();
+  K = await api("/api/konfig");
+  if (!K.eingerichtet) return willkommen();
+  dashboard();
+}
+function zeigePasswort() {
+  $("#kopfknopf").hidden = true;
+  $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span></div><h1>Willkommen</h1>
+    <p class="mut">Lege zuerst ein Passwort fest. Damit kann niemand sonst im Heimnetz deine Geräte steuern.</p>
+    <form id="f"><label>Neues Passwort<input type="password" id="pw" autocomplete="new-password" minlength="8" required><span class="hinweis">Mindestens 8 Zeichen</span></label>
+    <p class="fehler" id="err" hidden></p><div class="nav"><button class="pri">Weiter</button></div></form></div>`;
+  $("#f").onsubmit = async (e) => { e.preventDefault();
+    try { await api("/api/passwort", { method: "POST", body: { passwort: $("#pw").value } }); start(); }
+    catch (x) { $("#err").hidden = false; $("#err").textContent = x.message; } };
+}
+function zeigeAnmeldung() {
+  clearInterval(timer); $("#kopfknopf").hidden = true;
+  $("#ansicht").innerHTML = `<div class="karte"><h1>Anmelden</h1><form id="f"><label>Passwort<input type="password" id="pw" autocomplete="current-password" required></label>
+    <p class="fehler" id="err" hidden></p><div class="nav"><button class="pri">Anmelden</button></div></form></div>`;
+  $("#f").onsubmit = async (e) => { e.preventDefault();
+    try { await api("/api/anmelden", { method: "POST", body: { passwort: $("#pw").value } }); start(); }
+    catch (x) { $("#err").hidden = false; $("#err").textContent = x.message; } };
+}
+
+/* ---------- Suche ---------- */
+function willkommen() {
+  $("#kopfknopf").hidden = true;
+  $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span></div><h1>Geräte suchen</h1>
+    <p class="mut">Ich suche im Heimnetz nach Wechselrichter, Zähler, Akku und Shelly-Schaltern. Danach prüfst du jeden Vorschlag kurz.</p>
+    <div class="nav"><button class="pri" id="los">Suche starten</button></div></div>`;
+  $("#los").onclick = () => suchen();
+}
+async function suchen(hosts) {
+  $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Suche</span><span class="lauf" id="sek">0 s</span></div><h1>Suche läuft …</h1>
+    <div class="balken"><i id="b" style="width:4%"></i></div><p class="mut">Das Heimnetz wird geprüft. Das dauert meist unter 30 Sekunden.</p></div>`;
+  let t = 0; const iv = setInterval(() => { t++; $("#sek") && ($("#sek").textContent = t + " s"); $("#b") && ($("#b").style.width = Math.min(95, 4 + t * 3) + "%"); }, 1000);
+  try { const neu = await api("/api/suche", { method: "POST", body: hosts ? { hosts } : {} });
+    for (const n of neu) if (!fund(n.id)) FUNDE.push(n); }
+  catch (e) { if (e.message === "401") return; }
+  clearInterval(iv); ergebnis();
+}
+function ergebnis() {
+  const zeile = (t, f) => `<div><span>${t}<small>${f ? esc(f.name) : "nicht gefunden"}</small></span><span class="fund ${f ? "ja" : ""}">${f ? "✓ gefunden" : "–"}</span></div>`;
+  const z = ss().find((f) => f.angebot.includes("netz_w")), a = ss().find((f) => f.angebot.includes("soc"));
+  $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span><span>${FUNDE.length} Geräte</span></div>
+    <h1>${FUNDE.length ? "Das habe ich gefunden" : "Nichts gefunden"}</h1>
+    <div class="liste">${zeile("Stromzähler", z)}${zeile("Akku", a)}${zeile("Wechselrichter", ss().find((f) => f.angebot.includes("dc_w")))}
+      <div><span>Schalter und Steckdosen<small>${sh().length ? sh().map((s) => esc(s.name)).join(", ") : "keine Shellys gefunden"}</small></span><span class="fund ${sh().length ? "ja" : ""}">${sh().length || "–"}</span></div></div>
+    ${FUNDE.length ? "" : `<p class="mut klein" style="margin-top:12px">Ist der Wechselrichter per Netzwerkkabel verbunden und Modbus TCP eingeschaltet? Das steht meist im Menü des Wechselrichters. Alternativ unten die Adresse eintragen.</p>`}
+    <label>Gerät per IP-Adresse hinzufügen<input id="ip" inputmode="decimal" placeholder="z. B. 192.168.178.40"></label>
+    <div class="nav"><button id="ipsuche">Adresse prüfen</button><button class="pri" id="weiter">Weiter</button></div></div>`;
+  $("#ipsuche").onclick = () => $("#ip").value.trim() && suchen([$("#ip").value.trim()]);
+  $("#weiter").onclick = () => { K = vorschlag(K); schritt = 0; modus = modus === "aendern" ? "aendern" : "neu"; assistent(); };
+}
+function vorschlag(k) {
+  k = { ...k };
+  const z = ss().find((f) => f.angebot.includes("netz_w")), a = ss().find((f) => f.angebot.includes("soc")), p = ss().find((f) => f.angebot.includes("dc_w"));
+  if (!k.netz && z) k.netz = { id: z.id, wert: "netz_w", umkehren: false, auto: true };
+  if (!k.akku && a) k.akku = { id: a.id, kwh: "", min_soc: 20, leistung_wert: a.angebot.includes("akku_w") ? "akku_w" : null, umkehren: false, auto: true };
+  if (!k.pv && p) k.pv = { id: p.id, wert: "dc_w", auto: true };
+  return k;
+}
+
+/* ---------- Assistent ---------- */
+const opt = (liste, wert, leer) => `<option value="">${leer}</option>` +
+  (wert && !liste.some((f) => f.id === wert) ? `<option value="${esc(wert)}" selected>${esc(wert.replace(/^\w+:\/\//, ""))} · gespeichert</option>` : "") + liste.map((f) => `<option value="${esc(f.id)}" ${f.id === wert ? "selected" : ""}>${esc(f.name)} · ${esc(f.host)}${f.art === "shelly" ? " · " + (f.an ? "an" : "aus") : ""}</option>`).join("");
+const erkannt = (teil) => teil?.auto ? `<span class="ok">✓ Automatisch erkannt – bitte kurz prüfen</span>` : "";
+function feldHTML() {
+  const k = K;
+  if (schritt === 0) { const f = fund(k.netz?.id), v = f?.werte?.netz_w, vz = v == null ? null : v * (k.netz?.umkehren ? -1 : 1);
+    return `<p class="mut">Wo wird der Strom am Hausanschluss gemessen? Meist ist das der Energiezähler des Wechselrichters.</p>
+    <label>Zähler<select data-t="netz">${opt(ss().filter((x) => x.angebot.includes("netz_w")), k.netz?.id, "– bitte wählen –")}</select>${erkannt(k.netz)}</label>
+    ${f ? `<p class="klein" style="margin-top:12px">Aktuell: <b style="font-family:var(--mono)">${W(vz)}</b>. Speist die Anlage gerade ein, muss der Wert <b>negativ</b> sein, bei Bezug positiv.</p>
+    <label class="zeilefeld"><input type="checkbox" data-t="netz.umkehren" ${k.netz?.umkehren ? "checked" : ""}>Vorzeichen umkehren</label>` : ""}`; }
+  if (schritt === 1) { const a = k.akku;
+    return `<p class="mut">Ladestand und Leistung kommen vom Wechselrichter. Leer lassen, wenn kein Akku vorhanden ist.</p>
+    <label>Akku<select data-t="akku">${opt(ss().filter((x) => x.angebot.includes("soc")), a?.id, "– habe ich nicht –")}</select>${erkannt(a)}</label>
+    ${a ? `<label>Nutzbare Größe in kWh<input data-t="akku.kwh" inputmode="decimal" value="${esc(a.kwh)}"><span class="hinweis">Steht im Datenblatt des Speichers.</span></label>
+    <label>Notstromreserve in %<input data-t="akku.min_soc" inputmode="numeric" value="${esc(a.min_soc ?? 20)}"><span class="hinweis">So viel bleibt für einen Stromausfall im Akku.</span></label>
+    ${a.leistung_wert ? `<p class="klein" style="margin-top:12px">Aktuell: <b style="font-family:var(--mono)">${W((fund(a.id)?.werte?.akku_w ?? 0) * (a.umkehren ? -1 : 1))}</b>. Beim Laden muss der Wert positiv sein.</p>
+    <label class="zeilefeld"><input type="checkbox" data-t="akku.umkehren" ${a.umkehren ? "checked" : ""}>Vorzeichen umkehren</label>` : ""}` : ""}`; }
+  if (schritt === 2) { const p = k.prognose;
+    return `<p class="mut">Beides ist freiwillig und braucht Internet. Bei negativem Börsenpreis gibt es für eingespeisten Strom keine Vergütung – dann nutzt der Energiemanager den Strom lieber selbst.</p>
+    <label>PV-Leistung für die Anzeige<select data-t="pv">${opt(ss().filter((x) => x.angebot.includes("dc_w")), k.pv?.id, "– keine –")}</select></label>
+    <label class="zeilefeld"><input type="checkbox" data-t="preis" ${k.preis ? "checked" : ""}>Börsenstrompreis nutzen (aWATTar, kostenlos)</label>
+    ${k.preis ? `<label class="zeilefeld"><input type="checkbox" data-t="dynamisch" ${k.dynamisch ? "checked" : ""}>Ich habe einen dynamischen Stromtarif</label>` : ""}
+    <label class="zeilefeld"><input type="checkbox" data-t="prognose" ${p ? "checked" : ""}>PV-Prognose nutzen (Forecast.Solar, kostenlos)</label>
+    ${p ? `<label>Breitengrad<input data-t="prognose.lat" inputmode="decimal" value="${esc(p.lat)}" placeholder="z. B. 51.12"></label>
+    <label>Längengrad<input data-t="prognose.lon" inputmode="decimal" value="${esc(p.lon)}" placeholder="z. B. 13.18"></label>
+    <label>Dachneigung in Grad<input data-t="prognose.neigung" inputmode="numeric" value="${esc(p.neigung)}"></label>
+    <label>Ausrichtung<select data-t="prognose.azimut">${[["Süd", 0], ["Süd-Südwest", 22], ["Südwest", 45], ["West", 90], ["Süd-Südost", -22], ["Südost", -45], ["Ost", -90]].map(([n, v]) => `<option value="${v}" ${+p.azimut === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label>Anlagenleistung in kWp<input data-t="prognose.kwp" inputmode="decimal" value="${esc(p.kwp)}"></label>` : ""}`; }
+  if (schritt === 3) { const w = k.wp;
+    return `<p class="mut">Welcher Schalter steuert den SG-Ready-Eingang der Wärmepumpe? Das lässt sich nicht automatisch erkennen – bitte selbst auswählen.</p>
+    <label>SG-Ready-Schalter<select data-t="wp">${opt(sh(), w?.id, "– habe ich nicht –")}</select></label>
+    ${w ? `<label>Leistungsaufnahme in Watt<input data-t="wp.leistung_w" inputmode="numeric" value="${esc(w.leistung_w)}"></label>` : ""}`; }
+  if (schritt === 4) { const g = k.geraet;
+    return `<p class="mut">Freiwillig: ein Gerät an einer Schaltsteckdose, das bei Überschuss laufen darf, z. B. ein Klimagerät.</p>
+    <label>Schaltsteckdose<select data-t="geraet">${opt(sh().filter((s) => s.id !== k.wp?.id), g?.id, "– habe ich nicht –")}</select></label>
+    ${g ? `<label>Name<input data-t="geraet.name" value="${esc(g.name)}"></label><label>Leistung in Watt<input data-t="geraet.leistung_w" inputmode="numeric" value="${esc(g.leistung_w)}">${g.gemessen ? `<span class="ok">✓ Aus der Messung der Steckdose übernommen</span>` : ""}</label>` : ""}`; }
+  return `<p class="mut">Zum Start empfehle ich den Probelauf: Der Energiemanager zeigt dann nur, was er schalten würde, und schaltet selbst nichts.</p>
+    <label class="zeilefeld"><input type="checkbox" data-t="probelauf" ${K.probelauf !== false ? "checked" : ""}>Probelauf</label>
+    <div class="liste" style="margin-top:14px">${zusammenfassung()}</div>`;
+}
+function zusammenfassung(knopf) {
+  const k = K, n = (id) => esc(fund(id)?.name || id || "");
+  const Z = [["Stromzähler", k.netz ? n(k.netz.id) : "fehlt"], ["Akku", k.akku ? `${esc(k.akku.kwh)} kWh · ${n(k.akku.id)}` : "Kein Akku"],
+    ["Sonne und Preis", `${k.prognose ? "Prognose" : "ohne Prognose"}, ${k.preis ? "Preis" + (k.dynamisch ? " (dynamisch)" : "") : "ohne Preis"}`],
+    ["Wärmepumpe", k.wp ? `${n(k.wp.id)} · ${esc(k.wp.leistung_w)} W` : "Keine"], ["Weiteres Gerät", k.geraet ? `${esc(k.geraet.name)} · ${esc(k.geraet.leistung_w)} W` : "Keines"],
+    ["Probelauf", k.probelauf !== false ? "an" : "aus"]];
+  return Z.map(([t, v], i) => `<div><span>${t}<small>${v}</small></span>${knopf ? `<button class="flach" data-gehe="${i}">Ändern</button>` : ""}</div>`).join("");
+}
+function assistent() {
+  const letzter = schritt === SCHRITTE.length - 1, edit = modus === "aendern";
+  $("#kopfknopf").hidden = true;
+  $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>${edit ? "Ändern" : "Schritt " + (schritt + 1) + " von " + SCHRITTE.length}</span></div>
+    ${edit ? "" : `<div class="balken"><i style="width:${((schritt + 1) / SCHRITTE.length) * 100}%"></i></div>`}
+    <h1>${SCHRITTE[schritt]}</h1><div id="felder">${feldHTML()}</div><p class="fehler" id="err" ${fehler ? "" : "hidden"}>${esc(fehler)}</p>
+    <div class="nav">${edit ? `<button id="zurueck">Abbrechen</button><button class="pri" id="weiter">Übernehmen</button>`
+      : `<button id="zurueck">Zurück</button><button class="pri" id="weiter">${letzter ? "Speichern und starten" : "Weiter"}</button>`}</div></div>`;
+  $("#felder").onchange = aendere;
+  $("#zurueck").onclick = () => { fehler = ""; if (edit) return menue(true); if (schritt === 0) return ergebnis(); schritt--; assistent(); };
+  $("#weiter").onclick = async () => {
+    fehler = pruefe(schritt);
+    if (fehler) return assistent();
+    if (edit) return menue();
+    if (!letzter) { schritt++; return assistent(); }
+    await speichern();
+  };
+}
+function setze(pfad, wert) {
+  const [a, b] = pfad.split(".");
+  if (!b) {
+    if (a === "preis" || a === "dynamisch" || a === "probelauf") K[a] = wert;
+    else if (a === "prognose") K.prognose = wert ? { lat: "", lon: "", neigung: 45, azimut: 22, kwp: "" } : null;
+    else if (a === "pv") K.pv = wert ? { id: wert, wert: "dc_w" } : null;
+    else if (a === "netz") K.netz = wert ? { id: wert, wert: "netz_w", umkehren: false } : null;
+    else if (a === "akku") { const f = fund(wert); K.akku = wert ? { id: wert, kwh: K.akku?.kwh || "", min_soc: K.akku?.min_soc ?? 20, leistung_wert: f?.angebot.includes("akku_w") ? "akku_w" : null, umkehren: false } : null; }
+    else if (a === "wp") { const f = fund(wert); K.wp = wert ? { id: wert, gen: f?.gen || 2, leistung_w: K.wp?.leistung_w || 1500 } : null; }
+    else if (a === "geraet") { const f = fund(wert); K.geraet = wert ? { id: wert, gen: f?.gen || 2, name: (f?.name || "Gerät").replace(/^(Shelly\S*\s*|Steckdose\s*)/i, "") || "Gerät",
+      leistung_w: f?.leistung_w ? Math.round(f.leistung_w) : (K.geraet?.leistung_w || 500), gemessen: !!f?.leistung_w } : null; }
+  } else { K[a][b] = typeof wert === "boolean" ? wert : wert; if (a === "geraet" && b === "leistung_w") K.geraet.gemessen = false; }
+}
+function aendere(e) {
+  const t = e.target, pfad = t.dataset.t; if (!pfad) return;
+  setze(pfad, t.type === "checkbox" ? t.checked : t.value);
+  fehler = ""; $("#felder").innerHTML = feldHTML(); $("#err").hidden = true;
+}
+const zahl = (v) => parseFloat(String(v).replace(",", "."));
+function pruefe(i) {
+  const k = K;
+  if (i === 0 && !k.netz) return "Ohne Netzmessung kann die Automatik nicht sicher arbeiten. Bitte einen Zähler auswählen.";
+  if (i === 1 && k.akku && !(zahl(k.akku.kwh) > 0)) return "Bitte die nutzbare Größe des Akkus eintragen.";
+  if (i === 2 && k.prognose && !(zahl(k.prognose.lat) && zahl(k.prognose.lon) && zahl(k.prognose.kwp) > 0)) return "Für die Prognose bitte Standort und Anlagenleistung eintragen.";
+  if (i === 3 && k.wp && !(zahl(k.wp.leistung_w) > 0)) return "Bitte die Leistung der Wärmepumpe eintragen.";
+  if (i === 4 && k.geraet && (!k.geraet.name || !(zahl(k.geraet.leistung_w) > 0))) return "Bitte Name und Leistung eintragen.";
+  return "";
+}
+function bereinigt() {
+  const k = structuredClone(K);
+  if (k.akku) { k.akku.kwh = zahl(k.akku.kwh); k.akku.min_soc = zahl(k.akku.min_soc) || 20; }
+  if (k.wp) k.wp.leistung_w = zahl(k.wp.leistung_w);
+  if (k.geraet) k.geraet.leistung_w = zahl(k.geraet.leistung_w);
+  if (k.prognose) for (const x of ["lat", "lon", "neigung", "azimut", "kwp"]) k.prognose[x] = zahl(k.prognose[x]);
+  k.probelauf = k.probelauf !== false;
+  return k;
+}
+async function speichern() {
+  try { await api("/api/konfig", { method: "PUT", body: bereinigt() }); K = await api("/api/konfig"); dashboard(); }
+  catch (e) { if (e.message !== "401") { fehler = e.message; modus === "aendern" ? menue() : assistent(); } }
+}
+
+/* ---------- Geräte ändern ---------- */
+async function menue(verwerfen) {
+  clearInterval(timer);
+  if (verwerfen || !K) K = await api("/api/konfig");
+  modus = "aendern";
+  if (!FUNDE.length) {  // Geräte der gespeicherten Einrichtung frisch einlesen
+    const hosts = [...new Set(["netz", "akku", "pv", "wp", "geraet"].map((t) => K[t]?.id).filter(Boolean).map((id) => new URL(id.replace(/^\w+:/, "http:")).hostname))];
+    try { FUNDE = await api("/api/suche", { method: "POST", body: { hosts } }); } catch {}
+  }
+  $("#kopfknopf").hidden = true;
+  $("#ansicht").innerHTML = `<div class="karte"><h1>Meine Geräte</h1><p class="mut">Tippe auf „Ändern“. Zum Schluss „Speichern“ – die Automatik übernimmt die Änderungen sofort.</p>
+    <div class="liste" style="margin-top:8px">${zusammenfassung(true)}</div><p class="fehler" ${fehler ? "" : "hidden"}>${esc(fehler)}</p>
+    <div class="nav"><button id="neu">Neu suchen</button><button class="pri" id="sp">Speichern</button></div>
+    <div class="nav"><button id="ab">Abbrechen</button></div></div>`;
+  $("#ansicht").onclick = (e) => { const g = e.target.dataset.gehe; if (g != null) { schritt = +g; fehler = ""; assistent(); } };
+  $("#neu").onclick = () => suchen();
+  $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 5 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
+  $("#ab").onclick = async () => { fehler = ""; K = await api("/api/konfig"); dashboard(); };
+}
+
+/* ---------- Dashboard ---------- */
+const TON = { sonne: "#f2a900", akku: "#1fa99a", netz: "#4f7cff", warnung: "#e5484d", neutral: "#8a8f98" };
+const PM = { negativ: ["negativ", "#f2a900"], guenstig: ["günstig", "#4f7cff"], teuer: ["teuer", "#e5484d"], normal: ["normal", "#8a8f98"] };
+function fluss(a) {
+  const L = [["M58 46 C 110 46, 130 92, 172 100", a.pv_w, "#f2a900"], ["M302 46 C 250 46, 230 92, 188 100", a.netz_w, a.netz_w > 0 ? "#e5484d" : "#4f7cff"]];
+  if (a.hat_akku) L.push(["M58 164 C 110 164, 130 118, 172 110", -(a.akku_w || 0), "#1fa99a"]);
+  return L.map(([d, w, c]) => { const ak = w != null && Math.abs(w) > 30, dur = Math.max(0.8, 4 - Math.min(Math.abs(w || 0), 8000) / 2500), kp = w < 0 ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : "";
+    return `<path d="${d}" class="bahn ${ak ? "" : "ruhe"}" style="--c:${c}"/>` + (ak ? [0, 1, 2].map((i) => `<circle r="2.6" fill="${c}"><animateMotion dur="${dur}s" begin="${(-i * dur) / 3}s" repeatCount="indefinite" ${kp} path="${d}"/></circle>`).join("") : ""); }).join("");
+}
+function knoten(x, y, t, w, z, c, ring) {
+  const r = 24, u = 2 * Math.PI * (r + 5), o = ring != null;
+  return (o ? `<circle cx="${x}" cy="${y}" r="${r + 5}" class="spur"/><circle cx="${x}" cy="${y}" r="${r + 5}" class="soc" stroke="${c}" stroke-dasharray="${(u * ring) / 100} ${u}" transform="rotate(-90 ${x} ${y})"/>` : "") +
+    `<circle cx="${x}" cy="${y}" r="${r}" class="kn" style="--c:${c}"/><text x="${x}" y="${y - 2}" class="w">${w}</text><text x="${x}" y="${y + 11}" class="e">kW</text>
+    <text x="${x}" y="${y + r + (o ? 22 : 16)}" class="t">${t}</text>${z ? `<text x="${x}" y="${y + r + (o ? 35 : 29)}" class="z">${z}</text>` : ""}`;
+}
+async function dashboard() {
+  modus = "neu"; $("#kopfknopf").hidden = false; $("#kopfknopf").onclick = () => menue(true);
+  await zeichne(); clearInterval(timer); timer = setInterval(zeichne, 10000);
+}
+async function zeichne(daten) {
+  let a; try { a = daten || await api("/api/status"); } catch { return; }
+  const pm = PM[a.preismodus] || PM.normal, ton = TON[a.ton] || TON.neutral;
+  const geraete = (a.geraete || []).map((g) => `<div class="dev"><div><b>${esc(g.name)}</b><span>${esc(g.text)}</span></div><span class="pille ${esc(g.zustand)}">${esc(g.etikett)}</span></div>`).join("") || `<p class="mut klein">Keine steuerbaren Geräte eingerichtet.</p>`;
+  $("#ansicht").innerHTML = `<div class="karte"><div class="kopf" style="--ton:${ton}"><div class="puls"></div><div><h2>${esc(a.status)}</h2><p class="mut klein" style="margin-top:4px">${esc(a.status_text)}</p></div></div>
+    <div class="chips">${a.hat_preis ? `<span class="chip" style="--c:${pm[1]}"><i></i>Börse ${a.preis_ct == null ? "—" : esc(a.preis_ct.toLocaleString("de-DE", { maximumFractionDigits: 1 }))} ct · ${pm[0]}</span>` : ""}
+      ${a.probelauf ? `<span class="chip probe" style="--c:#f2a900"><i></i>Probelauf – schaltet nichts</span>` : ""}${a.haus_w != null ? `<span class="chip"><i></i>Haus ${kw(a.haus_w)} kW</span>` : ""}</div></div>
+    <div class="karte"><svg viewBox="0 0 360 215" class="fluss" role="img" aria-label="Energiefluss"><defs><pattern id="r" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".7" class="pkt"/></pattern></defs>
+      <rect width="360" height="215" fill="url(#r)"/>${fluss(a)}<rect x="160" y="82" width="40" height="40" rx="10" class="haus"/><path d="M170 106 L180 96 L190 106 M173 104 V114 H187 V104" class="hi"/>
+      ${knoten(34, 46, "Sonne", kw(a.pv_w), "", "#f2a900")}${knoten(326, 46, "Netz", kw(a.netz_w), a.netz_w > 30 ? "Bezug" : a.netz_w < -30 ? "Einspeisung" : "ruhig", a.netz_w > 30 ? "#e5484d" : "#4f7cff")}
+      ${a.hat_akku ? knoten(34, 164, "Akku", kw(a.akku_w), `${a.soc == null ? "—" : Math.round(a.soc)} % · ${a.akku_w > 30 ? "lädt" : a.akku_w < -30 ? "entlädt" : "bereit"}`, "#1fa99a", a.soc ?? 0) : ""}</svg></div>
+    <div class="karte">${geraete}</div>
+    <div class="karte fuss"><button class="sw" role="switch" aria-checked="${a.automatik !== false}" id="auto"><i></i>Automatik ${a.automatik !== false ? "an" : "aus"}</button>
+      <span class="lauf">${a.zeit ? new Date(a.zeit * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : ""}</span></div>`;
+  $("#auto").onclick = async () => zeichne(await api("/api/automatik", { method: "POST", body: { an: a.automatik === false } }));
+}
+start();
+}
+</script></body></html>
