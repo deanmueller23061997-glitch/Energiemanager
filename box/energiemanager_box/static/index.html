@@ -74,8 +74,8 @@ const api = async (pfad, opt = {}) => {
 };
 
 let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null;
-const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Weiteres Gerät", "Probelauf"];
-const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly");
+const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Wallbox", "Weiteres Gerät", "Probelauf"];
+const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe");
 const fund = (id) => FUNDE.find((f) => f.id === id);
 
 /* ---------- Anmeldung ---------- */
@@ -110,7 +110,7 @@ function zeigeAnmeldung() {
 function willkommen() {
   $("#kopfknopf").hidden = true;
   $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span></div><h1>Geräte suchen</h1>
-    <p class="mut">Ich suche im Heimnetz nach Wechselrichter, Zähler, Akku und Shelly-Schaltern. Danach prüfst du jeden Vorschlag kurz.</p>
+    <p class="mut">Ich suche im Heimnetz nach Wechselrichter, Zähler, Akku, Wallbox und Shelly-Schaltern. Danach prüfst du jeden Vorschlag kurz.</p>
     <div class="nav"><button class="pri" id="los">Suche starten</button></div></div>`;
   $("#los").onclick = () => suchen();
 }
@@ -128,7 +128,7 @@ function ergebnis() {
   const z = ss().find((f) => f.angebot.includes("netz_w")), a = ss().find((f) => f.angebot.includes("soc"));
   $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span><span>${FUNDE.length} Geräte</span></div>
     <h1>${FUNDE.length ? "Das habe ich gefunden" : "Nichts gefunden"}</h1>
-    <div class="liste">${zeile("Stromzähler", z)}${zeile("Akku", a)}${zeile("Wechselrichter", ss().find((f) => f.angebot.includes("dc_w")))}
+    <div class="liste">${zeile("Stromzähler", z)}${zeile("Akku", a)}${zeile("Wechselrichter", ss().find((f) => f.angebot.includes("dc_w")))}${zeile("Wallbox", gb()[0])}
       <div><span>Schalter und Steckdosen<small>${sh().length ? sh().map((s) => esc(s.name)).join(", ") : "keine Shellys gefunden"}</small></span><span class="fund ${sh().length ? "ja" : ""}">${sh().length || "–"}</span></div></div>
     ${FUNDE.length ? "" : `<p class="mut klein" style="margin-top:12px">Ist der Wechselrichter per Netzwerkkabel verbunden und Modbus TCP eingeschaltet? Das steht meist im Menü des Wechselrichters. Alternativ unten die Adresse eintragen.</p>`}
     <label>Gerät per IP-Adresse hinzufügen<input id="ip" inputmode="decimal" placeholder="z. B. 192.168.178.40"></label>
@@ -142,6 +142,7 @@ function vorschlag(k) {
   if (!k.netz && z) k.netz = { id: z.id, wert: "netz_w", umkehren: false, auto: true };
   if (!k.akku && a) k.akku = { id: a.id, kwh: "", min_soc: 20, leistung_wert: a.angebot.includes("akku_w") ? "akku_w" : null, umkehren: false, auto: true };
   if (!k.pv && p) k.pv = { id: p.id, wert: "dc_w", auto: true };
+  if (!k.wallbox && gb().length === 1) k.wallbox = { id: gb()[0].id, phasen: 3, min_a: 6, max_a: 16, netzladen_a: 0, auto: true };
   return k;
 }
 
@@ -178,7 +179,14 @@ function feldHTML() {
     return `<p class="mut">Welcher Schalter steuert den SG-Ready-Eingang der Wärmepumpe? Das lässt sich nicht automatisch erkennen – bitte selbst auswählen.</p>
     <label>SG-Ready-Schalter<select data-t="wp">${opt(sh(), w?.id, "– habe ich nicht –")}</select></label>
     ${w ? `<label>Leistungsaufnahme in Watt<input data-t="wp.leistung_w" inputmode="numeric" value="${esc(w.leistung_w)}"></label>` : ""}`; }
-  if (schritt === 4) { const g = k.geraet;
+  if (schritt === 4) { const b = k.wallbox;
+    return `<p class="mut">Freiwillig: Die Wallbox lädt das Auto mit Sonnenstrom. Unterstützt wird go-e; in der go-e-App muss die lokale HTTP-API v2 eingeschaltet sein.</p>
+    <label>Wallbox<select data-t="wallbox">${opt(gb(), b?.id, "– habe ich nicht –")}</select>${erkannt(b)}</label>
+    ${b ? `<label>Anschluss<select data-t="wallbox.phasen">${[[3, "Dreiphasig"], [1, "Einphasig"]].map(([v, n]) => `<option value="${v}" ${+b.phasen === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label>Mindeststrom in A<input data-t="wallbox.min_a" inputmode="numeric" value="${esc(b.min_a)}"><span class="hinweis">Darunter laden die meisten Autos nicht, meist 6 A.</span></label>
+    <label>Höchststrom in A<input data-t="wallbox.max_a" inputmode="numeric" value="${esc(b.max_a)}"><span class="hinweis">16 A bei 11 kW, 32 A bei 22 kW.</span></label>
+    ${k.preis && k.dynamisch ? `<label>Strom bei günstigem Netzstrom in A<input data-t="wallbox.netzladen_a" inputmode="numeric" value="${esc(b.netzladen_a)}"><span class="hinweis">0 = nur mit Sonnenstrom laden.</span></label>` : ""}` : ""}`; }
+  if (schritt === 5) { const g = k.geraet;
     return `<p class="mut">Freiwillig: ein Gerät an einer Schaltsteckdose, das bei Überschuss laufen darf, z. B. ein Klimagerät.</p>
     <label>Schaltsteckdose<select data-t="geraet">${opt(sh().filter((s) => s.id !== k.wp?.id), g?.id, "– habe ich nicht –")}</select></label>
     ${g ? `<label>Name<input data-t="geraet.name" value="${esc(g.name)}"></label><label>Leistung in Watt<input data-t="geraet.leistung_w" inputmode="numeric" value="${esc(g.leistung_w)}">${g.gemessen ? `<span class="ok">✓ Aus der Messung der Steckdose übernommen</span>` : ""}</label>` : ""}`; }
@@ -190,7 +198,8 @@ function zusammenfassung(knopf) {
   const k = K, n = (id) => esc(fund(id)?.name || id || "");
   const Z = [["Stromzähler", k.netz ? n(k.netz.id) : "fehlt"], ["Akku", k.akku ? `${esc(k.akku.kwh)} kWh · ${n(k.akku.id)}` : "Kein Akku"],
     ["Sonne und Preis", `${k.prognose ? "Prognose" : "ohne Prognose"}, ${k.preis ? "Preis" + (k.dynamisch ? " (dynamisch)" : "") : "ohne Preis"}`],
-    ["Wärmepumpe", k.wp ? `${n(k.wp.id)} · ${esc(k.wp.leistung_w)} W` : "Keine"], ["Weiteres Gerät", k.geraet ? `${esc(k.geraet.name)} · ${esc(k.geraet.leistung_w)} W` : "Keines"],
+    ["Wärmepumpe", k.wp ? `${n(k.wp.id)} · ${esc(k.wp.leistung_w)} W` : "Keine"], ["Wallbox", k.wallbox ? `${n(k.wallbox.id)} · ${esc(k.wallbox.min_a)}–${esc(k.wallbox.max_a)} A` : "Keine"],
+    ["Weiteres Gerät", k.geraet ? `${esc(k.geraet.name)} · ${esc(k.geraet.leistung_w)} W` : "Keines"],
     ["Probelauf", k.probelauf !== false ? "an" : "aus"]];
   return Z.map(([t, v], i) => `<div><span>${t}<small>${v}</small></span>${knopf ? `<button class="flach" data-gehe="${i}">Ändern</button>` : ""}</div>`).join("");
 }
@@ -221,6 +230,7 @@ function setze(pfad, wert) {
     else if (a === "netz") K.netz = wert ? { id: wert, wert: "netz_w", umkehren: false } : null;
     else if (a === "akku") { const f = fund(wert); K.akku = wert ? { id: wert, kwh: K.akku?.kwh || "", min_soc: K.akku?.min_soc ?? 20, leistung_wert: f?.angebot.includes("akku_w") ? "akku_w" : null, umkehren: false } : null; }
     else if (a === "wp") { const f = fund(wert); K.wp = wert ? { id: wert, gen: f?.gen || 2, leistung_w: K.wp?.leistung_w || 1500 } : null; }
+    else if (a === "wallbox") { const b = K.wallbox; K.wallbox = wert ? { id: wert, phasen: b?.phasen || 3, min_a: b?.min_a || 6, max_a: b?.max_a || 16, netzladen_a: b?.netzladen_a || 0 } : null; }
     else if (a === "geraet") { const f = fund(wert); K.geraet = wert ? { id: wert, gen: f?.gen || 2, name: (f?.name || "Gerät").replace(/^(Shelly\S*\s*|Steckdose\s*)/i, "") || "Gerät",
       leistung_w: f?.leistung_w ? Math.round(f.leistung_w) : (K.geraet?.leistung_w || 500), gemessen: !!f?.leistung_w } : null; }
   } else { K[a][b] = typeof wert === "boolean" ? wert : wert; if (a === "geraet" && b === "leistung_w") K.geraet.gemessen = false; }
@@ -237,7 +247,9 @@ function pruefe(i) {
   if (i === 1 && k.akku && !(zahl(k.akku.kwh) > 0)) return "Bitte die nutzbare Größe des Akkus eintragen.";
   if (i === 2 && k.prognose && !(zahl(k.prognose.lat) && zahl(k.prognose.lon) && zahl(k.prognose.kwp) > 0)) return "Für die Prognose bitte Standort und Anlagenleistung eintragen.";
   if (i === 3 && k.wp && !(zahl(k.wp.leistung_w) > 0)) return "Bitte die Leistung der Wärmepumpe eintragen.";
-  if (i === 4 && k.geraet && (!k.geraet.name || !(zahl(k.geraet.leistung_w) > 0))) return "Bitte Name und Leistung eintragen.";
+  if (i === 4 && k.wallbox) { const b = k.wallbox, mi = zahl(b.min_a), ma = zahl(b.max_a), nl = zahl(b.netzladen_a) || 0;
+    if (!(6 <= mi && mi <= ma && ma <= 32 && nl >= 0 && nl <= ma)) return "Bitte bei der Wallbox einen Ladestrom zwischen 6 und 32 A eintragen, Mindeststrom nicht über Höchststrom."; }
+  if (i === 5 && k.geraet && (!k.geraet.name || !(zahl(k.geraet.leistung_w) > 0))) return "Bitte Name und Leistung eintragen.";
   return "";
 }
 function bereinigt() {
@@ -245,6 +257,7 @@ function bereinigt() {
   if (k.akku) { k.akku.kwh = zahl(k.akku.kwh); k.akku.min_soc = zahl(k.akku.min_soc) || 20; }
   if (k.wp) k.wp.leistung_w = zahl(k.wp.leistung_w);
   if (k.geraet) k.geraet.leistung_w = zahl(k.geraet.leistung_w);
+  if (k.wallbox) for (const x of ["phasen", "min_a", "max_a", "netzladen_a"]) k.wallbox[x] = zahl(k.wallbox[x]) || 0;
   if (k.prognose) for (const x of ["lat", "lon", "neigung", "azimut", "kwp"]) k.prognose[x] = zahl(k.prognose[x]);
   k.probelauf = k.probelauf !== false;
   return k;
@@ -260,7 +273,7 @@ async function menue(verwerfen) {
   if (verwerfen || !K) K = await api("/api/konfig");
   modus = "aendern";
   if (!FUNDE.length) {  // Geräte der gespeicherten Einrichtung frisch einlesen
-    const hosts = [...new Set(["netz", "akku", "pv", "wp", "geraet"].map((t) => K[t]?.id).filter(Boolean).map((id) => new URL(id.replace(/^\w+:/, "http:")).hostname))];
+    const hosts = [...new Set(["netz", "akku", "pv", "wp", "wallbox", "geraet"].map((t) => K[t]?.id).filter(Boolean).map((id) => new URL(id.replace(/^\w+:/, "http:")).hostname))];
     try { FUNDE = await api("/api/suche", { method: "POST", body: { hosts } }); } catch {}
   }
   $("#kopfknopf").hidden = true;
@@ -270,7 +283,7 @@ async function menue(verwerfen) {
     <div class="nav"><button id="ab">Abbrechen</button></div></div>`;
   $("#ansicht").onclick = (e) => { const g = e.target.dataset.gehe; if (g != null) { schritt = +g; fehler = ""; assistent(); } };
   $("#neu").onclick = () => suchen();
-  $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 5 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
+  $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 6 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
   $("#ab").onclick = async () => { fehler = ""; K = await api("/api/konfig"); dashboard(); };
 }
 
