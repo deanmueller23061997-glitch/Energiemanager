@@ -1,5 +1,6 @@
 """Ende-zu-Ende gegen simulierte Geräte: Suche, Anmeldung, Einrichtung, Steuerung, Ausfall, Ändern."""
 import asyncio
+import os
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -10,11 +11,14 @@ from energiemanager_box.geraete import SunSpec, suche
 from energiemanager_box.web import baue_app
 from tests.simulatoren import ShellySim, SunSpecSim
 
+N = os.environ.get("EM_TEST_NETZ", "127.0.0")  # eigener Adressbereich je Testlauf, damit parallele Läufe sich nicht stören
+A, B, C, X = f"{N}.3", f"{N}.4", f"{N}.5", f"{N}.9"
+
 
 @pytest.fixture
 async def geraete():
-    ss = SunSpecSim()
-    wp, klima = ShellySim("127.0.0.4", apower=1450.0), ShellySim("127.0.0.5", name="Steckdose Klima", apower=780.0)
+    ss = SunSpecSim(A)
+    wp, klima = ShellySim(B, apower=1450.0), ShellySim(C, name="Steckdose Klima", apower=780.0)
     for g in (ss, wp, klima):
         await g.start()
     yield ss, wp, klima
@@ -23,7 +27,7 @@ async def geraete():
 
 
 async def test_sunspec_lesen(geraete):
-    g = SunSpec("127.0.0.3", 5020, 1)
+    g = SunSpec(A, 5020, 1)
     assert await g.erkunde()
     assert g.hersteller == "Fronius" and set(g.angebot()) == {"ac_w", "dc_w", "netz_w", "soc", "akku_w"}
     w = await g.werte()
@@ -31,7 +35,7 @@ async def test_sunspec_lesen(geraete):
 
 
 async def test_suche_findet_alles(geraete):
-    f = await suche(["127.0.0.3", "127.0.0.4", "127.0.0.5", "127.0.0.9"], modbus_port=5020, http_port=8081)
+    f = await suche([A, B, C, X], modbus_port=5020, http_port=8081)
     arten = [(x["art"], x["name"]) for x in f]
     assert arten == [("sunspec", "Fronius"), ("shelly", "Shelly Plus 1"), ("shelly", "Steckdose Klima")], arten
     assert f[0]["werte"]["netz_w"] == -3000
@@ -50,7 +54,7 @@ async def test_ablauf_web(geraete, tmp_path, monkeypatch):
     ss, wp, klima = geraete
     monkeypatch.setitem(logik.STANDARD, "ein_s", 0)
     monkeypatch.setitem(logik.STANDARD, "aus_s", 0)
-    app = baue_app(tmp_path, intervall=3600, scan_hosts=["127.0.0.3", "127.0.0.4", "127.0.0.5"])
+    app = baue_app(tmp_path, intervall=3600, scan_hosts=[A, B, C])
     async with TestClient(TestServer(app)) as c:
         # ohne Anmeldung kein Zugriff
         assert (await c.get("/api/status")).status == 401
