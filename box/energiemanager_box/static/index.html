@@ -91,10 +91,11 @@ function zeigePasswort() {
   $("#kopfknopf").hidden = true;
   $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>Ersteinrichtung</span></div><h1>Willkommen</h1>
     <p class="mut">Lege zuerst ein Passwort fest. Damit kann niemand sonst im Heimnetz deine Geräte steuern.</p>
-    <form id="f"><label>Neues Passwort<input type="password" id="pw" autocomplete="new-password" minlength="8" required><span class="hinweis">Mindestens 8 Zeichen</span></label>
+    <form id="f"><label>Einrichtungscode (steht auf der Box)<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label>
+    <label>Neues Passwort<input type="password" id="pw" autocomplete="new-password" minlength="8" required><span class="hinweis">Mindestens 8 Zeichen</span></label>
     <p class="fehler" id="err" hidden></p><div class="nav"><button class="pri">Weiter</button></div></form></div>`;
   $("#f").onsubmit = async (e) => { e.preventDefault();
-    try { await api("/api/passwort", { method: "POST", body: { passwort: $("#pw").value } }); start(); }
+    try { await api("/api/passwort", { method: "POST", body: { passwort: $("#pw").value, einrichtungscode: $("#code").value } }); start(); }
     catch (x) { $("#err").hidden = false; $("#err").textContent = x.message; } };
 }
 function zeigeAnmeldung() {

@@ -5,8 +5,13 @@ set -eu
 ZIEL=/opt/energiemanager
 apt-get update -qq && apt-get install -y -qq python3-venv avahi-daemon >/dev/null
 id energie >/dev/null 2>&1 || useradd --system --home /var/lib/energiemanager --create-home energie
-mkdir -p "$ZIEL" && cp -r energiemanager_box requirements.txt "$ZIEL"/
-python3 -m venv "$ZIEL/venv" && "$ZIEL/venv/bin/pip" install -q -r "$ZIEL/requirements.txt"
+V=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' energiemanager_box/__init__.py)
+# Jede Version in eigenem Ordner; "aktuell" zeigt auf die laufende (Updates schalten nur den Symlink um).
+mkdir -p "$ZIEL/versionen/$V" && cp -r energiemanager_box requirements.txt "$ZIEL/versionen/$V"/
+ln -sfn "versionen/$V" "$ZIEL/aktuell"
+# Der Dienst darf neue Versionen ablegen und umschalten, die venv bleibt root-eigen.
+chown energie "$ZIEL" "$ZIEL/versionen"
+python3 -m venv "$ZIEL/venv" && "$ZIEL/venv/bin/pip" install -q -r "$ZIEL/aktuell/requirements.txt"
 cat > /etc/systemd/system/energiemanager.service <<UNIT
 [Unit]
 Description=Energiemanager
@@ -15,13 +20,16 @@ Wants=network-online.target
 
 [Service]
 User=energie
-WorkingDirectory=$ZIEL
+WorkingDirectory=$ZIEL/aktuell
 ExecStart=$ZIEL/venv/bin/python -m energiemanager_box --port 80 --daten /var/lib/energiemanager
+Environment=EM_INSTALLATION=$ZIEL
+# Update-Quelle (signierte update.json); leer = keine Updates:
+Environment=EM_UPDATE_URL=
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/energiemanager
+ReadWritePaths=/var/lib/energiemanager $ZIEL
 Restart=always
 RestartSec=5
 
@@ -31,3 +39,7 @@ UNIT
 hostnamectl set-hostname energiemanager   # erreichbar als http://energiemanager.local
 systemctl daemon-reload && systemctl enable --now energiemanager avahi-daemon
 echo "Fertig. Im Browser öffnen: http://energiemanager.local"
+sleep 3   # der Dienst legt den Code beim ersten Start an
+if [ -f /var/lib/energiemanager/einrichtungscode.txt ]; then
+  echo "Einrichtungscode für das erste Passwort: $(cat /var/lib/energiemanager/einrichtungscode.txt)"
+fi

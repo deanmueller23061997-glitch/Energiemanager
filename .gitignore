@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+
+# Release-Schlüssel und gebaute Pakete gehören nicht ins Repository
+*.pem
+*.key
+dist/

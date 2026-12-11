@@ -60,8 +60,9 @@ async def test_ablauf_web(geraete, tmp_path, monkeypatch):
         # ohne Anmeldung kein Zugriff
         assert (await c.get("/api/status")).status == 401
         assert (await (await c.get("/api/sitzung")).json())["passwort_gesetzt"] is False
-        assert (await c.post("/api/passwort", json={"passwort": "kurz"})).status == 400
-        assert (await c.post("/api/passwort", json={"passwort": "sonnenschein"})).status == 200
+        code = (tmp_path / "einrichtungscode.txt").read_text().strip()
+        assert (await c.post("/api/passwort", json={"passwort": "kurz", "einrichtungscode": code})).status == 400
+        assert (await c.post("/api/passwort", json={"passwort": "sonnenschein", "einrichtungscode": code})).status == 200
         # zweites Setzen ohne Sitzung verweigert
         c.session.cookie_jar.clear()
         assert (await c.post("/api/passwort", json={"passwort": "angreifer123"})).status == 401
