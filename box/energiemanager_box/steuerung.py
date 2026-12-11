@@ -53,6 +53,8 @@ class Steuerung:
 
     # --- Konfiguration ---
     def speichere(self, neu: dict) -> None:
+        # war die Ladebegrenzung aktiv und fällt jetzt weg: im nächsten Zyklus beim alten Gerät aufheben
+        self._alte_grenze = self._ladegrenze() if self.k.get("eingerichtet") else None
         self.k = {**LEER, **neu, "eingerichtet": True, "automatik": self.automatik}
         self.datei.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.datei.with_suffix(".tmp")
@@ -137,6 +139,15 @@ class Steuerung:
         k, c = self.k, self.logik_cfg()
         if not k.get("eingerichtet"):
             return self.status
+        alt_id = lambda g: f"sunspec://{g.host}:{g.port}/{g.unit}"  # noqa: E731
+        if alt := getattr(self, "_alte_grenze", None):
+            self._alte_grenze = None
+            neu = self.k.get("akku") or {}
+            if not (neu.get("laden_begrenzen") and neu.get("id") == alt_id(alt)):
+                try:
+                    await alt.begrenze_laden(None)
+                except Exception as ex:
+                    _LOG.warning("Aufheben der alten Ladebegrenzung fehlgeschlagen: %s", ex)
         cache: dict = {}
         nw = await self._wert(k["netz"], cache)
         netz = nw.get(k["netz"].get("wert", "netz_w")) if nw else None
