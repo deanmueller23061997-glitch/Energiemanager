@@ -5,16 +5,23 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
+import signal
+import time
 from pathlib import Path
 
 from aiohttp import web
 
+from . import update
 from .geraete import suche
 from .steuerung import Steuerung, pruefe_konfig
 
 STATIC = Path(__file__).parent / "static"
+_LOG = logging.getLogger(__name__)
+ZEICHEN = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # ohne 0/O, 1/I – gut vom Aufkleber abzulesen
+BREMSE = 1.0  # Sekunden Wartezeit nach Fehlversuch; Tests setzen 0
 OFFEN = {"/", "/api/sitzung", "/api/anmelden", "/api/passwort", "/manifest.webmanifest", "/icon.svg"}
 
 
@@ -47,10 +54,54 @@ class Zugang:
         return t
 
 
+def einrichtungscode(datei: Path) -> str:
+    """Code für das erste Passwort. Vorrang: EM_EINRICHTUNGSCODE (Seriengerät), vorhandene Datei, sonst neu."""
+    code = os.environ.get("EM_EINRICHTUNGSCODE") or (datei.read_text().strip() if datei.exists() else "")
+    if not code:
+        code = "-".join("".join(secrets.choice(ZEICHEN) for _ in range(4)) for _ in range(3))
+    datei.parent.mkdir(parents=True, exist_ok=True)
+    datei.write_text(code + "\n")
+    os.chmod(datei, 0o600)
+    return code
+
+
+def _normal(code: str) -> bytes:
+    return code.upper().replace("-", "").replace(" ", "").encode()
+
+
+class Sperre:
+    """Nach 10 Fehlversuchen ist eine IP 15 Minuten gesperrt. Nur im Speicher: ein Neustart hebt sie auf."""
+    GRENZE, DAUER = 10, 15 * 60
+
+    def __init__(self) -> None:
+        self.fehler: dict[str, tuple[int, float]] = {}
+
+    def gesperrt(self, ip: str) -> bool:
+        n, zuletzt = self.fehler.get(ip, (0, 0.0))
+        if n >= self.GRENZE and time.monotonic() - zuletzt >= self.DAUER:
+            del self.fehler[ip]
+            return False
+        return n >= self.GRENZE
+
+    async def fehlschlag(self, ip: str) -> None:
+        n, _ = self.fehler.get(ip, (0, 0.0))
+        self.fehler[ip] = (n + 1, time.monotonic())
+        await asyncio.sleep(BREMSE)
+
+    def erfolg(self, ip: str) -> None:
+        self.fehler.pop(ip, None)
+
+
 def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = None,
              scan_ports: tuple[int, int] = (502, 80)) -> web.Application:
     st = Steuerung(daten / "konfig.json")
     zg = Zugang(daten / "zugang.json")
+    sp = Sperre()
+    code_datei = daten / "einrichtungscode.txt"
+    # Ohne Code könnte beim ersten Start jeder im Heimnetz das Passwort setzen ("wer zuerst kommt").
+    code = None if zg.gesetzt() else einrichtungscode(code_datei)
+    if code:
+        _LOG.warning("Einrichtungscode für das erste Passwort: %s (auch in %s)", code, code_datei)
 
     @web.middleware
     async def schutz(req, handler):
@@ -71,23 +122,43 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
 
     async def sitzung(req):
         return web.json_response({"passwort_gesetzt": zg.gesetzt(), "angemeldet": req.cookies.get("em") in zg.sitzungen,
-                                  "eingerichtet": bool(st.k.get("eingerichtet"))})
+                                  "eingerichtet": bool(st.k.get("eingerichtet")), "einrichtungscode_noetig": not zg.gesetzt()})
+
+    def zu_viele(ip: str) -> web.Response | None:
+        if sp.gesperrt(ip):
+            return web.json_response({"fehler": "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen."},
+                                     status=429)
+        return None
 
     async def passwort(req):
         d = await req.json()
-        if zg.gesetzt() and req.cookies.get("em") not in zg.sitzungen:
-            raise web.HTTPUnauthorized(text="Bitte anmelden")
+        if zg.gesetzt():
+            if req.cookies.get("em") not in zg.sitzungen:
+                raise web.HTTPUnauthorized(text="Bitte anmelden")
+        else:
+            if gesperrt := zu_viele(req.remote):
+                return gesperrt
+            if not hmac.compare_digest(_normal(str(d.get("einrichtungscode", ""))), _normal(code)):
+                await sp.fehlschlag(req.remote)
+                return web.json_response({"fehler": "Einrichtungscode stimmt nicht."}, status=403)
         pw = str(d.get("passwort", ""))
         if len(pw) < 8:
             return web.json_response({"fehler": "Das Passwort braucht mindestens 8 Zeichen."}, status=400)
+        erstes = not zg.gesetzt()
         zg.setze(pw)
+        if erstes:
+            sp.erfolg(req.remote)
+            code_datei.unlink(missing_ok=True)  # Code ist verbraucht
         return mit_sitzung(web.json_response({"ok": True}))
 
     async def anmelden(req):
         d = await req.json()
+        if gesperrt := zu_viele(req.remote):
+            return gesperrt
         if not zg.gesetzt() or not zg.pruefe(str(d.get("passwort", ""))):
-            await asyncio.sleep(1)  # bremst Rateversuche
+            await sp.fehlschlag(req.remote)
             return web.json_response({"fehler": "Passwort stimmt nicht."}, status=401)
+        sp.erfolg(req.remote)
         return mit_sitzung(web.json_response({"ok": True}))
 
     async def status(req):
@@ -114,11 +185,27 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
         await st.zyklus()
         return web.json_response(st.status)
 
+    async def update_pruefen(req):
+        try:
+            return web.json_response({"version": update.VERSION, "angebot": await update.angebot()})
+        except update.UpdateFehler as e:
+            return web.json_response({"version": update.VERSION, "fehler": str(e)}, status=502)
+
+    async def update_installieren(req):
+        try:
+            v = await update.installiere()
+        except update.UpdateFehler as e:
+            return web.json_response({"fehler": str(e)}, status=400)
+        # Beenden genügt: systemd (Restart=always) startet über den umgeschalteten Symlink die neue Version.
+        asyncio.get_running_loop().call_later(1, app["neustart"])
+        return web.json_response({"ok": True, "version": v})
+
     app = web.Application(middlewares=[schutz])
     app.add_routes([web.get("/", index), web.get("/api/sitzung", sitzung), web.post("/api/passwort", passwort),
                     web.post("/api/anmelden", anmelden), web.get("/api/status", status),
                     web.get("/api/konfig", konfig_holen), web.put("/api/konfig", konfig_setzen),
                     web.post("/api/suche", suchen), web.post("/api/automatik", automatik),
+                    web.get("/api/update", update_pruefen), web.post("/api/update", update_installieren),
                     web.get("/manifest.webmanifest", lambda r: web.FileResponse(STATIC / "manifest.webmanifest")),
                     web.get("/icon.svg", lambda r: web.FileResponse(STATIC / "icon.svg"))])
 
@@ -131,4 +218,5 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
     app.on_startup.append(start)
     app.on_cleanup.append(stopp)
     app["steuerung"] = st
+    app["neustart"] = lambda: os.kill(os.getpid(), signal.SIGTERM)
     return app

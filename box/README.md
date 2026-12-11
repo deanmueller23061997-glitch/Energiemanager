@@ -14,21 +14,43 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
 
 ## Installation
 
-**Raspberry Pi / Mini-PC mit Raspberry Pi OS, Debian oder Ubuntu:** Ordner `box` auf das Gerät kopieren, dann `sudo sh installieren.sh`. Danach `http://energiemanager.local` öffnen.
+**Raspberry Pi / Mini-PC mit Raspberry Pi OS, Debian oder Ubuntu:** Ordner `box` auf das Gerät kopieren, dann `sudo sh installieren.sh`. Danach `http://energiemanager.local` öffnen. Das Skript zeigt am Ende den **Einrichtungscode** an.
 
 **Docker (NAS, Heimserver):**
 ```
 docker build -t energiemanager box
 docker run -d --network host -v energiemanager:/daten --restart unless-stopped energiemanager
 ```
-Dann `http://<IP-des-Servers>:8080`.
+Dann `http://<IP-des-Servers>:8080`. Den Einrichtungscode zeigt `docker logs <container>`.
 
 ## Sicherheit
 
-Zugang nur mit Passwort (scrypt-Hash), Sitzungs-Cookie nur für die Box, Dienst läuft als eigener Benutzer ohne Root-Rechte. Startet im Probelauf. Fällt die Netzmessung aus, wird nichts geschaltet. Wärmepumpe mit 30 Minuten Mindestlaufzeit.
+- **Einrichtungscode:** Das erste Passwort lässt sich nur mit dem Einrichtungscode setzen (12 Zeichen, z. B. `K7QF-M2XA-9TRD`), sonst könnte jeder im Heimnetz die Box übernehmen. Die Box erzeugt ihn beim ersten Start, schreibt ihn ins Log und nach `<daten>/einrichtungscode.txt` (nur für den Dienst lesbar) und löscht die Datei, sobald das Passwort gesetzt ist.
+  **Seriengeräte:** Code vorab festlegen und auf den Aufkleber drucken – entweder Datei `einrichtungscode.txt` vor dem ersten Start in den Datenordner legen (`/var/lib/energiemanager`, Besitzer `energie`) oder Umgebungsvariable `EM_EINRICHTUNGSCODE` setzen (systemd: `Environment=`, Docker: `-e`). Groß-/Kleinschreibung und Bindestriche spielen bei der Eingabe keine Rolle.
+- **Passwort** als scrypt-Hash, Sitzungs-Cookie nur für die Box (`HttpOnly`, `SameSite=Strict`).
+- **Anmeldesperre:** nach 10 Fehlversuchen (Passwort oder Einrichtungscode) ist die IP 15 Minuten gesperrt.
+- Dienst läuft als eigener Benutzer ohne Root-Rechte. Nur fürs Heimnetz gedacht – nicht ins Internet freigeben.
+- Startet im Probelauf. Fällt die Netzmessung aus, wird nichts geschaltet. Wärmepumpe mit 30 Minuten Mindestlaufzeit.
+- Schwachstellen melden, Reaktionszeiten, Update-Zusage: [SECURITY.md](SECURITY.md) (Entwurf). Software-Stückliste: `sbom.cdx.json` (neu erzeugen mit `python werkzeuge/sbom.py > sbom.cdx.json`, sobald sich `requirements.txt` ändert).
+
+## Updates
+
+Updates sind signiert (Ed25519) und werden vor der Installation geprüft: Signatur der Beschreibung, SHA-256 des Pakets, keine älteren Versionen, Archiv ohne `..`, absolute Pfade oder Links. Jede Version liegt in `/opt/energiemanager/versionen/<version>`, der Symlink `/opt/energiemanager/aktuell` zeigt auf die laufende.
+
+- **Einschalten:** in `/etc/systemd/system/energiemanager.service` `Environment=EM_UPDATE_URL=https://…/update.json` eintragen, dann `sudo systemctl daemon-reload && sudo systemctl restart energiemanager`.
+- **Prüfen / installieren** (angemeldet): `GET /api/update` zeigt eine neuere Version, `POST /api/update` installiert sie; danach beendet sich der Dienst und systemd startet die neue Version. Eine Anzeige in der Web-App gibt es noch nicht.
+- **Zurück auf die alte Version:** `sudo ln -sfn versionen/3.0.0 /opt/energiemanager/aktuell && sudo systemctl restart energiemanager`.
+- Braucht ein Update neue Python-Pakete, lehnt die Box es ab – dann neu mit `installieren.sh` installieren. Docker: neues Image bauen.
+
+**Release erstellen (Hersteller, auf dem eigenen Rechner):**
+```
+python werkzeuge/release_signieren.py schluessel ~/geheim/release.pem   # einmalig; öffentlichen Schlüssel in update.py eintragen
+python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   # Version aus energiemanager_box/__init__.py
+```
+`dist/update.json` und `dist/energiemanager-<version>.tar.gz` auf den Update-Server legen. Der private Schlüssel gehört nie ins Repository (`*.pem` ist in `.gitignore`) – offline sichern; geht er verloren, können ausgelieferte Boxen keine Updates mehr annehmen.
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2) sowie Einrichtungscode, Sperre und Updates mit manipulierten Paketen: `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: Wallbox (go-e, OCPP), Anbindung an Home Assistant per MQTT, Begrenzung der Akku-Ladeleistung, sichere Updates.
+Geplant: Wallbox (go-e, OCPP), Anbindung an Home Assistant per MQTT, Begrenzung der Akku-Ladeleistung, Update-Anzeige in der Web-App.
