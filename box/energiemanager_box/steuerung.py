@@ -95,6 +95,7 @@ class Steuerung:
         self._sunspec: dict[str, SunSpec] = {}
         self._ruhig = False        # Ruhezustand (Geräte wie ohne Energiemanager) schon hergestellt?
         self._zuruecksetzen: dict = {}  # aus der Einrichtung entfernte Geräte, einmal in Ruhe versetzen
+        self.nach_zyklus: list = []  # Rückrufe mit dem neuen Status, z. B. MQTT
 
     # --- Konfiguration ---
     def speichere(self, neu: dict) -> None:
@@ -122,6 +123,8 @@ class Steuerung:
     def _schreibe(self) -> None:
         self.datei.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.datei.with_suffix(".tmp")
+        tmp.touch(mode=0o600)  # enthält ggf. das MQTT-Passwort
+        tmp.chmod(0o600)
         tmp.write_text(json.dumps(self.k, ensure_ascii=False, indent=2))
         tmp.replace(self.datei)  # atomar, keine halbe Datei bei Stromausfall
 
@@ -213,6 +216,15 @@ class Steuerung:
 
     # --- Zyklus ---
     async def zyklus(self) -> dict:
+        s = await self._zyklus()
+        for f in self.nach_zyklus:
+            try:
+                f(s)
+            except Exception:  # Zusatzfunktionen dürfen die Steuerung nie stören
+                _LOG.exception("Fehler nach dem Zyklus")
+        return s
+
+    async def _zyklus(self) -> dict:
         k, c = self.k, self.logik_cfg()
         if not k.get("eingerichtet"):
             return self.status

@@ -14,6 +14,16 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
 - Web-App lässt sich auf dem Handy zum Home-Bildschirm hinzufügen
 
+## Home Assistant (optional)
+
+Die Box läuft weiter eigenständig; Home Assistant kann zusätzlich mitlesen und die Automatik schalten.
+
+1. In Home Assistant das Add-on **Mosquitto** (MQTT-Broker) und die **MQTT-Integration** einrichten, im Add-on einen Benutzer anlegen.
+2. In der Web-App „Geräte“ → „Home Assistant“ → „Ändern“: Broker-Adresse (meist die von Home Assistant), Port (1883), Benutzer, Passwort → „Speichern“.
+3. Der **Energiemanager** erscheint per MQTT-Discovery automatisch als Gerät mit: Status, Überschuss (W), Preismodus, Hausverbrauch (W), Schalter Automatik, Probelauf. Ist die Box aus, zeigt Home Assistant sie als „nicht verfügbar“.
+
+Topics: Discovery `homeassistant/device/<id>/config`, Zustand `energiemanager/<id>/zustand` (JSON), Verfügbarkeit `energiemanager/<id>/verfuegbar`, Automatik `energiemanager/<id>/automatik/setzen` (`ON`/`OFF`). Die `<id>` steht in `<daten>/mqtt_id.txt`. Ist der Broker nicht erreichbar, regelt die Box normal weiter und verbindet sich von selbst neu. Das Broker-Passwort liegt in `konfig.json` und wird der Web-App nie angezeigt.
+
 ## Installation
 
 **Raspberry Pi / Mini-PC mit Raspberry Pi OS, Debian oder Ubuntu:** Ordner `box` auf das Gerät kopieren, dann `sudo sh installieren.sh`. Danach `http://energiemanager.local` öffnen. Das Skript zeigt am Ende den **Einrichtungscode** an.
@@ -57,6 +67,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre und Updates mit manipulierten Paketen: `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, Anbindung an Home Assistant per MQTT, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, Update-Anzeige in der Web-App.
+Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, MQTT verschlüsselt (TLS), Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, Update-Anzeige in der Web-App.

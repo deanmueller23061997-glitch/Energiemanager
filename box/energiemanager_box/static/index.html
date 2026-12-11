@@ -192,9 +192,18 @@ function feldHTML() {
     return `<p class="mut">Freiwillig: ein Gerät an einer Schaltsteckdose, das bei Überschuss laufen darf, z. B. ein Klimagerät.</p>
     <label>Schaltsteckdose<select data-t="geraet">${opt(sh().filter((s) => s.id !== k.wp?.id), g?.id, "– habe ich nicht –")}</select></label>
     ${g ? `<label>Name<input data-t="geraet.name" value="${esc(g.name)}"></label><label>Leistung in Watt<input data-t="geraet.leistung_w" inputmode="numeric" value="${esc(g.leistung_w)}">${g.gemessen ? `<span class="ok">✓ Aus der Messung der Steckdose übernommen</span>` : ""}</label>` : ""}`; }
+  if (schritt === 7) { const m = k.mqtt;
+    return `<p class="mut">Freiwillig: Status, Überschuss und Automatik in Home Assistant anzeigen und schalten.</p>
+    <p class="hinweis" style="margin-top:8px">In Home Assistant das Add-on Mosquitto und die MQTT-Integration einrichten, dann erscheint der Energiemanager automatisch als Gerät.</p>
+    <label class="zeilefeld"><input type="checkbox" data-t="mqtt" ${m ? "checked" : ""}>Mit Home Assistant verbinden</label>
+    ${m ? `<label>Broker-Adresse<input data-t="mqtt.host" value="${esc(m.host)}" placeholder="z. B. 192.168.178.20 oder homeassistant.local" autocapitalize="off" spellcheck="false"><span class="hinweis">Meist die Adresse von Home Assistant.</span></label>
+    <label>Port<input data-t="mqtt.port" inputmode="numeric" value="${esc(m.port)}"></label>
+    <label>Benutzer<input data-t="mqtt.benutzer" value="${esc(m.benutzer)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Passwort<input type="password" data-t="mqtt.passwort" value="${esc(m.passwort)}" autocomplete="new-password"><span class="hinweis">Leer lassen, um das gespeicherte Passwort zu behalten.</span></label>` : ""}`; }
   return `<p class="mut">Zum Start empfehle ich den Probelauf: Der Energiemanager zeigt dann nur, was er schalten würde, und schaltet selbst nichts.</p>
     <label class="zeilefeld"><input type="checkbox" data-t="probelauf" ${K.probelauf !== false ? "checked" : ""}>Probelauf</label>
-    <div class="liste" style="margin-top:14px">${zusammenfassung()}</div>`;
+    <div class="liste" style="margin-top:14px">${zusammenfassung()}</div>
+    <p class="hinweis" style="margin-top:12px">Home Assistant im Einsatz? Später unter „Geräte“ → „Home Assistant“ verbinden.</p>`;
 }
 function zusammenfassung(knopf) {
   const k = K, n = (id) => esc(fund(id)?.name || id || "");
@@ -203,6 +212,7 @@ function zusammenfassung(knopf) {
     ["Wärmepumpe", k.wp ? `${n(k.wp.id)} · ${esc(k.wp.leistung_w)} W` : "Keine"], ["Wallbox", k.wallbox ? `${n(k.wallbox.id)} · ${esc(k.wallbox.min_a)}–${esc(k.wallbox.max_a)} A` : "Keine"],
     ["Weiteres Gerät", k.geraet ? `${esc(k.geraet.name)} · ${esc(k.geraet.leistung_w)} W` : "Keines"],
     ["Probelauf", k.probelauf !== false ? "an" : "aus"]];
+  if (knopf) Z.push(["Home Assistant", k.mqtt ? `${esc(k.mqtt.host)}:${esc(k.mqtt.port)}` : "Nicht verbunden"]);  // Index 7 = Formular
   return Z.map(([t, v], i) => `<div><span>${t}<small>${v}</small></span>${knopf ? `<button class="flach" data-gehe="${i}">Ändern</button>` : ""}</div>`).join("");
 }
 function assistent() {
@@ -210,7 +220,7 @@ function assistent() {
   $("#kopfknopf").hidden = true;
   $("#ansicht").innerHTML = `<div class="karte"><div class="schritt"><span>${edit ? "Ändern" : "Schritt " + (schritt + 1) + " von " + SCHRITTE.length}</span></div>
     ${edit ? "" : `<div class="balken"><i style="width:${((schritt + 1) / SCHRITTE.length) * 100}%"></i></div>`}
-    <h1>${SCHRITTE[schritt]}</h1><div id="felder">${feldHTML()}</div><p class="fehler" id="err" ${fehler ? "" : "hidden"}>${esc(fehler)}</p>
+    <h1>${SCHRITTE[schritt] || "Home Assistant"}</h1><div id="felder">${feldHTML()}</div><p class="fehler" id="err" ${fehler ? "" : "hidden"}>${esc(fehler)}</p>
     <div class="nav">${edit ? `<button id="zurueck">Abbrechen</button><button class="pri" id="weiter">Übernehmen</button>`
       : `<button id="zurueck">Zurück</button><button class="pri" id="weiter">${letzter ? "Speichern und starten" : "Weiter"}</button>`}</div></div>`;
   $("#felder").onchange = aendere;
@@ -227,6 +237,7 @@ function setze(pfad, wert) {
   const [a, b] = pfad.split(".");
   if (!b) {
     if (a === "preis" || a === "dynamisch" || a === "probelauf") K[a] = wert;
+    else if (a === "mqtt") K.mqtt = wert ? { host: "", port: 1883, benutzer: "", passwort: "" } : null;
     else if (a === "prognose") K.prognose = wert ? { lat: "", lon: "", neigung: 45, azimut: 22, kwp: "" } : null;
     else if (a === "pv") K.pv = wert ? { id: wert, wert: "dc_w" } : null;
     else if (a === "netz") K.netz = wert ? { id: wert, wert: "netz_w", umkehren: false } : null;
@@ -251,6 +262,8 @@ function pruefe(i) {
   if (i === 3 && k.wp && !(zahl(k.wp.leistung_w) > 0)) return "Bitte die Leistung der Wärmepumpe eintragen.";
   if (i === 4 && k.wallbox) { const b = k.wallbox, mi = zahl(b.min_a), ma = zahl(b.max_a), nl = zahl(b.netzladen_a) || 0;
     if (!(6 <= mi && mi <= ma && ma <= 32 && nl >= 0 && nl <= ma)) return "Bitte bei der Wallbox einen Ladestrom zwischen 6 und 32 A eintragen, Mindeststrom nicht über Höchststrom."; }
+  if (i === 7 && k.mqtt) { const p = Number(k.mqtt.port);
+    if (!String(k.mqtt.host).trim() || !Number.isInteger(p) || p < 1 || p > 65535) return "Bitte die Broker-Adresse und einen Port zwischen 1 und 65535 eintragen."; }
   if (i === 5 && k.geraet && (!k.geraet.name || !(zahl(k.geraet.leistung_w) > 0))) return "Bitte Name und Leistung eintragen.";
   return "";
 }
@@ -261,6 +274,7 @@ function bereinigt() {
   if (k.geraet) k.geraet.leistung_w = zahl(k.geraet.leistung_w);
   if (k.wallbox) for (const x of ["phasen", "min_a", "max_a", "netzladen_a"]) k.wallbox[x] = zahl(k.wallbox[x]) || 0;
   if (k.prognose) for (const x of ["lat", "lon", "neigung", "azimut", "kwp"]) k.prognose[x] = zahl(k.prognose[x]);
+  if (k.mqtt) { k.mqtt.host = String(k.mqtt.host).trim(); k.mqtt.port = Number(k.mqtt.port); }
   k.probelauf = k.probelauf !== false;
   return k;
 }
@@ -285,7 +299,7 @@ async function menue(verwerfen) {
     <div class="nav"><button id="ab">Abbrechen</button></div></div>`;
   $("#ansicht").onclick = (e) => { const g = e.target.dataset.gehe; if (g != null) { schritt = +g; fehler = ""; assistent(); } };
   $("#neu").onclick = () => suchen();
-  $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 6 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
+  $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 8 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
   $("#ab").onclick = async () => { fehler = ""; K = await api("/api/konfig"); dashboard(); };
 }
 
