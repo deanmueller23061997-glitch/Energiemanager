@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .dienste import Dienste
+from .akkus import Huawei, Kostal
 from .geraete import GoE, Shelly, SunSpec
 from .logik import SPANNUNG, STANDARD, Hysterese, entscheide
 
@@ -23,7 +24,7 @@ def kw(w):
     return f"{abs(w) / 1000:.1f}".replace(".", ",") + " kW"
 
 
-SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec", "wp": "shelly", "geraet": "shelly", "wallbox": "goe"}
+SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec|huawei", "wp": "shelly", "geraet": "shelly", "wallbox": "goe"}
 
 
 def _zahl(x) -> bool:
@@ -35,9 +36,14 @@ def _id_ok(gid, schema: str) -> bool:
         u = urlparse(gid)
         u.port  # wirft bei ungültigem Port
         int(u.path.strip("/") or 0)
-        return u.scheme == schema and bool(u.hostname)
+        return u.scheme in schema.split("|") and bool(u.hostname)
     except (TypeError, ValueError, AttributeError):
         return False
+
+
+def _steuerart(akku: dict) -> str:
+    """Weg der Ladebegrenzung: sunspec124 (Standard), huawei (folgt aus der Geräte-ID) oder kostal."""
+    return "huawei" if str(akku.get("id", "")).startswith("huawei:") else akku.get("steuerung") or "sunspec124"
 
 
 def pruefe_konfig(k) -> str | None:
@@ -54,6 +60,8 @@ def pruefe_konfig(k) -> str | None:
             return f"Bitte bei „{teil}“ eine Zahl für {feld} eintragen."
     if k.get("einspeise_limit_w") is not None and not _zahl(k["einspeise_limit_w"]):
         return "Die Einspeisegrenze muss eine Zahl sein."
+    if k.get("akku") and k["akku"].get("steuerung") not in (None, "", "sunspec124", "huawei", "kostal"):
+        return "Unbekannte Art der Akku-Ladesteuerung."
     if k.get("akku") and not 0 <= k["akku"].get("min_soc", 20) <= 100:
         return "Die Notstromreserve muss zwischen 0 und 100 % liegen."
     if not (k.get("netz") or {}).get("id"):
@@ -148,8 +156,10 @@ class Steuerung:
     # --- Geräte ---
     def _ss(self, gid: str) -> SunSpec:
         if gid not in self._sunspec:
-            u = urlparse(gid)
-            self._sunspec[gid] = SunSpec(u.hostname, u.port or 502, int(u.path.strip("/") or 1))
+            u, a = urlparse(gid), self.k.get("akku") or {}
+            art = _steuerart(a) if gid == a.get("id") else "sunspec124"
+            self._sunspec[gid] = {"huawei": Huawei, "kostal": Kostal}.get(art, SunSpec)(
+                u.hostname, u.port or 502, int(u.path.strip("/") or 1))
         return self._sunspec[gid]
 
     def _ladegrenze(self) -> SunSpec | None:
@@ -158,7 +168,7 @@ class Steuerung:
         try:
             if a.get("laden_begrenzen") and a.get("id"):
                 g = self._ss(a["id"])
-                return g if g.kann_laden_begrenzen() else None
+                return g if g.art == _steuerart(a) and g.kann_laden_begrenzen() else None
         except Exception as ex:
             _LOG.warning("Ladebegrenzung nicht nutzbar: %s", ex)
         return None
@@ -228,11 +238,11 @@ class Steuerung:
         k, c = self.k, self.logik_cfg()
         if not k.get("eingerichtet"):
             return self.status
-        alt_id = lambda g: f"sunspec://{g.host}:{g.port}/{g.unit}"  # noqa: E731
+        alt_id = lambda g: f"{g.schema}://{g.host}:{g.port}/{g.unit}"  # noqa: E731
         if alt := getattr(self, "_alte_grenze", None):
             self._alte_grenze = None
             neu = self.k.get("akku") or {}
-            if not (neu.get("laden_begrenzen") and neu.get("id") == alt_id(alt)):
+            if not (neu.get("laden_begrenzen") and neu.get("id") == alt_id(alt) and _steuerart(neu) == alt.art):
                 try:
                     await alt.begrenze_laden(None)
                 except Exception as ex:

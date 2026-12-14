@@ -78,7 +78,7 @@ const api = async (pfad, opt = {}) => {
 
 let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null;
 const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Wallbox", "Weiteres Gerät", "Probelauf"];
-const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe");
+const ss = () => FUNDE.filter((f) => f.art === "sunspec" || f.art === "huawei"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe");
 const fund = (id) => FUNDE.find((f) => f.id === id);
 
 /* ---------- Anmeldung ---------- */
@@ -166,7 +166,8 @@ function feldHTML() {
     <label>Akku<select data-t="akku">${opt(ss().filter((x) => x.angebot.includes("soc")), a?.id, "– habe ich nicht –")}</select>${erkannt(a)}</label>
     ${a ? `<label>Nutzbare Größe in kWh<input data-t="akku.kwh" inputmode="decimal" value="${esc(a.kwh)}"><span class="hinweis">Steht im Datenblatt des Speichers.</span></label>
     <label>Notstromreserve in %<input data-t="akku.min_soc" inputmode="numeric" value="${esc(a.min_soc ?? 20)}"><span class="hinweis">So viel bleibt für einen Stromausfall im Akku.</span></label>
-    ${fund(a.id)?.angebot.includes("laden_begrenzen") || a.laden_begrenzen ? `<label class="zeilefeld"><input type="checkbox" data-t="akku.laden_begrenzen" ${a.laden_begrenzen ? "checked" : ""}>Ladeleistung steuern (Mittagsspitzen in den Akku)</label>` : ""}
+    ${ladewege(a).length > 1 ? `<label>Ladeleistung steuern (Mittagsspitzen in den Akku)<select data-t="akku.steuerung">${ladewege(a).map(([v, n]) => `<option value="${v}" ${(a.laden_begrenzen ? a.steuerung || "sunspec124" : "") === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <span class="hinweis">${{ huawei: "Nur bei Huawei SUN2000 mit LUNA2000 und freigegebenem Modbus TCP („uneingeschränkt“). Die Grenze ändert sich höchstens alle 15 Minuten.", kostal: "Nur bei Kostal PLENTICORE mit Batteriesteuerung „extern über Protokoll (Modbus TCP)“ – stellt der Installateur mit Servicecode ein." }[a.laden_begrenzen && a.steuerung] || ""}</span></label>` : ""}
     ${a.leistung_wert ? `<p class="klein" style="margin-top:12px">Aktuell: <b style="font-family:var(--mono)">${W((fund(a.id)?.werte?.akku_w ?? 0) * (a.umkehren ? -1 : 1))}</b>. Beim Laden muss der Wert positiv sein.</p>
     <label class="zeilefeld"><input type="checkbox" data-t="akku.umkehren" ${a.umkehren ? "checked" : ""}>Vorzeichen umkehren</label>` : ""}` : ""}`; }
   if (schritt === 2) { const p = k.prognose;
@@ -239,6 +240,13 @@ function assistent() {
     await speichern();
   };
 }
+function ladewege(a) {  // [Wert für akku.steuerung, Text]; "" = nicht steuern
+  const f = fund(a.id), w = [["", "Nicht steuern"]];
+  if (a.id.startsWith("huawei:")) return [...w, ["huawei", "Huawei (Herstellerregister)"]];
+  if (f?.angebot.includes("laden_begrenzen") || (a.laden_begrenzen && !a.steuerung)) w.push(["sunspec124", "SunSpec (Modell 124, z. B. Fronius)"]);
+  if (/kostal/i.test(f?.name || "") || a.steuerung === "kostal") w.push(["kostal", "Kostal PLENTICORE (Herstellerregister)"]);
+  return w;
+}
 function setze(pfad, wert) {
   const [a, b] = pfad.split(".");
   if (!b) {
@@ -254,7 +262,8 @@ function setze(pfad, wert) {
       leistung_w: f?.leistung_w ? Math.round(f.leistung_w) : (K.geraet?.leistung_w || 500), gemessen: !!f?.leistung_w } : null; }
   } else if (pfad === "mqtt.tls") {  // Standardport mitwechseln, eigenen Port behalten
     const p = String(K.mqtt.port); K.mqtt.tls = wert; if (p === "1883" || p === "8883") K.mqtt.port = wert ? 8883 : 1883;
-  } else { K[a][b] = typeof wert === "boolean" ? wert : wert; if (a === "geraet" && b === "leistung_w") K.geraet.gemessen = false; }
+  } else if (pfad === "akku.steuerung") { K.akku.laden_begrenzen = !!wert; K.akku.steuerung = wert || undefined; }
+  else { K[a][b] = typeof wert === "boolean" ? wert : wert; if (a === "geraet" && b === "leistung_w") K.geraet.gemessen = false; }
 }
 function aendere(e) {
   const t = e.target, pfad = t.dataset.t; if (!pfad) return;

@@ -111,3 +111,35 @@ class GoESim:
 
     async def stopp(self):
         await self.runner.cleanup()
+
+
+class HuaweiSim(SunSpecSim):
+    """Huawei SUN2000 mit LUNA2000: Modellname, Akku-Maximum, Ladestand, Leistung, Ladegrenze 47075 (U32, big-endian)."""
+
+    def __init__(self, host, port=5040, soc=55.5, akku_w=-1200, lade_max_w=5000):
+        self.host, self.port, self.server = host, port, None
+        r = [0] * 17200
+        r[0:8] = [int.from_bytes(b"SUN2000-10KTL-M1"[i:i + 2], "big") for i in range(0, 16, 2)]
+        r[7046:7048] = [lade_max_w >> 16, lade_max_w & 0xFFFF]
+        r[7760] = round(soc * 10)
+        r[7765:7767] = [_u16(akku_w >> 16), _u16(akku_w)]
+        r[17075:17077] = [lade_max_w >> 16, lade_max_w & 0xFFFF]
+        self.ctx = ModbusServerContext(devices={1: ModbusDeviceContext(hr=ModbusSequentialDataBlock(30001, r))})
+
+
+class KostalSim(SunSpecSim):
+    """Kostal PLENTICORE: SunSpec ab 40000 plus Batterie-Register 1038/1076/1080 als Float in CDAB-Reihenfolge."""
+
+    def __init__(self, host, port=5041, modus=2, lade_max_w=5600.0):
+        self.host, self.port, self.server = host, port, None
+        r = [0] * 40000 + sunspec_register(hersteller="KOSTAL", lade_max_w=0)
+        r[1076:1078] = self.float_cdab(lade_max_w)
+        r[1038:1040] = self.float_cdab(lade_max_w)
+        r[1080] = modus
+        self.ctx = ModbusServerContext(devices={71: ModbusDeviceContext(hr=ModbusSequentialDataBlock(1, r))})
+
+    @staticmethod
+    def float_cdab(w):
+        import struct
+        hi, lo = struct.unpack(">HH", struct.pack(">f", w))
+        return [lo, hi]

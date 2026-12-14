@@ -7,12 +7,27 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
 - **Ersteinrichtung mit Assistent:** Passwort festlegen, Heimnetz durchsuchen, Vorschläge prüfen, Fehlendes ergänzen, Probelauf. Geräte, die die Suche nicht findet, lassen sich per IP-Adresse hinzufügen.
 - **Geräte direkt ansprechen, ohne Cloud:**
   - Wechselrichter, Zähler, Speicher über **SunSpec/Modbus TCP** (Fronius, SMA, Kostal, SolarEdge und viele weitere; im Wechselrichter „Modbus TCP“ einschalten)
+  - Akku am **Huawei SUN2000** (LUNA2000) über die Huawei-Register (Ladestand, Leistung, Ladegrenze)
   - Wärmepumpe (SG Ready) und weitere Geräte über **Shelly**-Relais und -Steckdosen (Gen1 und Gen2+)
   - Wallbox **go-e Charger** über die lokale HTTP-API v2: lädt das Auto mit Überschuss, Ladestrom passt sich an (in der go-e-App „lokale HTTP-API v2“ einschalten)
 - **Börsenstrompreis** (aWATTar) und **PV-Prognose** (Forecast.Solar), beide kostenlos und freiwillig
-- **Akku-Ladeleistung steuern** (SunSpec-Modell 124, z. B. Fronius): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung. Die Begrenzung hat eine Rückfallzeit von 15 Minuten: Fällt die Box aus, lädt der Wechselrichter von selbst wieder normal.
+- **Akku-Ladeleistung steuern** (SunSpec-Modell 124, Huawei, Kostal – siehe unten): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung.
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
 - Web-App lässt sich auf dem Handy zum Home-Bildschirm hinzufügen
+
+## Ladebegrenzung je Hersteller
+
+Auswahl im Schritt „Batteriespeicher“ unter „Ladeleistung steuern“ (`akku.laden_begrenzen` und `akku.steuerung`).
+
+| Weg | Register | Voraussetzung | Fällt die Box aus |
+|---|---|---|---|
+| **SunSpec 124** (z. B. Fronius) | Modell 124: `InWRte`, `StorCtl_Mod` Bit 0, `InOutWRte_RvrtTms` | Modbus TCP, Speicher meldet Modell 124 | Wechselrichter hebt die Grenze nach 15 min selbst auf |
+| **Huawei** SUN2000 + LUNA2000 | 47075 Ladegrenze (U32, W), 37046 Akku-Maximum, 37760 Ladestand (0,1 %), 37765 Leistung (I32, W, + = laden) – Lagen laut Bibliothek huawei-solar 3.2.4 | Modbus TCP am SDongle freigeben („uneingeschränkt“, Port 502, meist Geräte-ID 1) oder WLAN des Wechselrichters (192.168.200.1, Port 6607 ab Firmware Dez. 2021, sonst 502). Die Suche probiert die Ports 502 und 6607 mit ID 1 und 0. | **keine Rückfallzeit** – die Grenze bleibt bis zum nächsten Start der Box; die Box hebt sie beim Start, im Ruhezustand und beim Beenden auf (zurück auf das Akku-Maximum 37046) |
+| **Kostal** PLENTICORE | 1038 Lade-Obergrenze (Float, W), 1076 Akku-Maximum, 1080 Modus (2 = extern Modbus), 5 Byte-Reihenfolge – laut Kostal „MODBUS (TCP) & SunSpec“ Rev. 2.7, Abschnitt 3.4. Messwerte über SunSpec (Port 1502, Geräte-ID 71). | Im Webserver Batteriesteuerung „extern über Protokoll (Modbus TCP)“ – nur mit Servicecode (Installateur) | Wechselrichter schaltet nach der dort eingestellten Zeit auf interne Steuerung zurück; die Box schreibt die Grenze deshalb in jedem Zyklus neu (Zeit länger als das Box-Intervall von 60 s wählen) |
+
+Huawei: Ob 47075 dauerhaft gespeichert wird, ist nicht belegt. Die Box behandelt das Register daher schonend: eine neue Grenze höchstens alle 15 Minuten und nur bei mehr als 500 W Änderung; Aufheben geht immer sofort. Achtung: Aufheben setzt auf das Akku-Maximum – eine im FusionSolar-Portal bewusst kleiner eingestellte Ladeleistung wird dabei überschrieben.
+
+SMA (Sunny Boy Storage, Tripower Smart Energy) ist bewusst nicht dabei: Die bekannten Register 40149/40151 geben eine feste Lade-/Entladeleistung vor, keine Obergrenze – der Akku würde dann nicht mehr dem Hausverbrauch folgen. Eine eindeutig belegte Lade-Obergrenze mit Rückfallverhalten fehlt bisher.
 
 ## Home Assistant (optional)
 
@@ -42,7 +57,7 @@ Dann `http://<IP-des-Servers>:8080`. Den Einrichtungscode zeigt `docker logs <co
 
 ## Ruhezustand
 
-Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt der Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf; eine gerade pausierte go-e-Wallbox bleibt bis zum Neustart der Box pausiert.
+Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt ein SunSpec-Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf, Kostal nach seiner eingestellten Zeit; bei Huawei bleibt sie bis zum Neustart der Box; eine gerade pausierte go-e-Wallbox bleibt bis zum Neustart der Box pausiert.
 
 ## Sicherheit
 
@@ -73,6 +88,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, auch mit TLS und per openssl erzeugter Test-CA; ohne mosquitto übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Huawei SUN2000 mit LUNA2000, Kostal PLENTICORE, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, MQTT-Anmeldung per Client-Zertifikat.
+Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, MQTT-Anmeldung per Client-Zertifikat, Akku-Ladebegrenzung für SMA und über SunSpec-Modell 802, Kostal PLENTICORE G3 über die Register 1280 ff. mit eigener Rückfallzeit (ab Firmware 03.05), Update-Anzeige in der Web-App.
