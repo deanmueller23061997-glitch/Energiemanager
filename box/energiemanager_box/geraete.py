@@ -39,6 +39,7 @@ def _s16(v: int) -> int:
 
 class SunSpec:
     """Ein SunSpec-Gerät. Merkt sich die Lage der Modelle nach dem ersten Lesen."""
+    schema, art = "sunspec", "sunspec124"  # art: Weg der Ladebegrenzung (Herstellerklassen in akkus.py)
 
     def __init__(self, host: str, port: int = 502, unit: int = 1) -> None:
         self.host, self.port, self.unit = host, port, unit
@@ -267,29 +268,51 @@ async def _pruefe_goe(host, port):
 
 
 async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_port: int = 80) -> list[dict]:
-    """Sucht im Heimnetz nach SunSpec-Geräten, Shellys und go-e-Wallboxen. Dauert wenige Sekunden."""
+    """Sucht im Heimnetz nach SunSpec-Geräten, Huawei-Wechselrichtern, Shellys und go-e-Wallboxen. Dauert wenige Sekunden."""
+    from .akkus import Huawei  # akkus.py baut auf SunSpec auf
     hosts = hosts or [str(h) for h in eigenes_netz().hosts()]
     sem = asyncio.Semaphore(64)
     funde: list[dict] = []
 
     async def ein_host(h):
         async with sem:
-            if await _offen(h, modbus_port):
-                for unit in (1, 126, 0):  # gängige Geräteadressen
-                    g = SunSpec(h, modbus_port, unit)
+            gefunden = False
+            # gängige Geräteadressen; Kostal PLENTICORE antwortet auf Port 1502 mit Geräte-ID 71
+            for port, units in ((modbus_port, (1, 126, 0)), (1502, (71,))):
+                if gefunden or not await _offen(h, port):
+                    continue
+                for unit in units:
+                    g = SunSpec(h, port, unit)
                     try:
                         if await g.erkunde():
                             werte = await g.werte()
-                            funde.append({"art": "sunspec", "id": f"sunspec://{h}:{modbus_port}/{unit}", "host": h,
-                                          "port": modbus_port, "unit": unit, "name": g.hersteller or "SunSpec-Gerät",
+                            funde.append({"art": "sunspec", "id": f"sunspec://{h}:{port}/{unit}", "host": h,
+                                          "port": port, "unit": unit, "name": g.hersteller or "SunSpec-Gerät",
                                           "angebot": g.angebot(), "werte": werte})
+                            gefunden = True
                             break
                     except Exception as e:  # Gerät antwortet, aber nicht wie erwartet
                         _LOG.debug("SunSpec %s/%s: %s", h, unit, e)
+            # Huawei spricht kein SunSpec: SDongle Port 502, WLAN des Wechselrichters Port 6607; Geräte-ID 1 oder 0
+            for port in (modbus_port, 6607):
+                if gefunden or not await _offen(h, port):
+                    continue
+                for unit in (1, 0):
+                    g = Huawei(h, port, unit)
+                    if name := await g.erkunde():
+                        try:
+                            werte = await g.werte()
+                        except Exception as e:
+                            _LOG.debug("Huawei %s/%s: %s", h, unit, e)
+                            werte = {}
+                        funde.append({"art": "huawei", "id": f"huawei://{h}:{port}/{unit}", "host": h, "port": port,
+                                      "unit": unit, "name": f"Huawei {name}", "angebot": g.angebot(), "werte": werte})
+                        gefunden = True
+                        break
             if await _offen(h, http_port):
                 funde.extend(await _pruefe_shelly(h, http_port) or [])
                 if g := await _pruefe_goe(h, http_port):
                     funde.append(g)
 
     await asyncio.gather(*(ein_host(h) for h in hosts))
-    return sorted(funde, key=lambda f: (f["art"] != "sunspec", f["id"]))
+    return sorted(funde, key=lambda f: (f["art"] not in ("sunspec", "huawei"), f["id"]))
