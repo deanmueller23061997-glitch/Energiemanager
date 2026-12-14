@@ -210,16 +210,19 @@ class GoE:
         await self._get("/api/set", frc=0)
 
 
-def eigenes_netz() -> ipaddress.IPv4Network:
+def eigene_ip() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("10.255.255.255", 1))  # sendet nichts, ermittelt nur die eigene Adresse
-        ip = s.getsockname()[0]
+        return s.getsockname()[0]
     except OSError:
-        ip = "127.0.0.1"
+        return "127.0.0.1"
     finally:
         s.close()
-    return ipaddress.ip_network(f"{ip}/24", strict=False)
+
+
+def eigenes_netz() -> ipaddress.IPv4Network:
+    return ipaddress.ip_network(f"{eigene_ip()}/24", strict=False)
 
 
 async def _offen(host, port, t=0.6) -> bool:

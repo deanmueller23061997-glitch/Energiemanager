@@ -73,9 +73,10 @@ const api = async (pfad, opt = {}) => {
   return d;
 };
 
-let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null;
+let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null, OCPP = null;
 const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Wallbox", "Weiteres Gerät", "Probelauf"];
-const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe");
+const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe" || f.art === "ocpp");
+const ocppLaden = async () => { const o = await api("/api/ocpp"); OCPP = o.adresse; for (const n of o.funde) if (!fund(n.id)) FUNDE.push(n); };
 const fund = (id) => FUNDE.find((f) => f.id === id);
 
 /* ---------- Anmeldung ---------- */
@@ -84,6 +85,7 @@ async function start() {
   if (!s.passwort_gesetzt) return zeigePasswort();
   if (!s.angemeldet) return zeigeAnmeldung();
   K = await api("/api/konfig");
+  ocppLaden().catch(() => {});
   if (!K.eingerichtet) return willkommen();
   dashboard();
 }
@@ -182,7 +184,9 @@ function feldHTML() {
     <label>SG-Ready-Schalter<select data-t="wp">${opt(sh(), w?.id, "– habe ich nicht –")}</select></label>
     ${w ? `<label>Leistungsaufnahme in Watt<input data-t="wp.leistung_w" inputmode="numeric" value="${esc(w.leistung_w)}"></label>` : ""}`; }
   if (schritt === 4) { const b = k.wallbox;
-    return `<p class="mut">Freiwillig: Die Wallbox lädt das Auto mit Sonnenstrom. Unterstützt wird go-e; in der go-e-App muss die lokale HTTP-API v2 eingeschaltet sein.</p>
+    return `<p class="mut">Freiwillig: Die Wallbox lädt das Auto mit Sonnenstrom. Unterstützt werden go-e (in der go-e-App die lokale HTTP-API v2 einschalten) und Wallboxen mit OCPP 1.6J.</p>
+    ${OCPP ? `<p class="hinweis" style="margin-top:8px">OCPP (z. B. Easee, Alfen, ABL, Wallbox, Zaptec): in der Wallbox bzw. im Hersteller-Portal als OCPP-Server <b style="font-family:var(--mono)">${esc(OCPP)}</b> eintragen. Die Wallbox hängt ihre Kennung meist selbst an. Danach erscheint sie hier.</p>
+    <div class="nav"><button class="flach" id="ocpp">OCPP-Wallboxen neu suchen</button></div>` : ""}
     <label>Wallbox<select data-t="wallbox">${opt(gb(), b?.id, "– habe ich nicht –")}</select>${erkannt(b)}</label>
     ${b ? `<label>Anschluss<select data-t="wallbox.phasen">${[[3, "Dreiphasig"], [1, "Einphasig"]].map(([v, n]) => `<option value="${v}" ${+b.phasen === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label>Mindeststrom in A<input data-t="wallbox.min_a" inputmode="numeric" value="${esc(b.min_a)}"><span class="hinweis">Darunter laden die meisten Autos nicht, meist 6 A.</span></label>
@@ -224,6 +228,7 @@ function assistent() {
     <div class="nav">${edit ? `<button id="zurueck">Abbrechen</button><button class="pri" id="weiter">Übernehmen</button>`
       : `<button id="zurueck">Zurück</button><button class="pri" id="weiter">${letzter ? "Speichern und starten" : "Weiter"}</button>`}</div></div>`;
   $("#felder").onchange = aendere;
+  $("#felder").onclick = async (e) => { if (e.target.id === "ocpp") { await ocppLaden().catch(() => {}); $("#felder").innerHTML = feldHTML(); } };
   $("#zurueck").onclick = () => { fehler = ""; if (edit) return menue(true); if (schritt === 0) return ergebnis(); schritt--; assistent(); };
   $("#weiter").onclick = async () => {
     fehler = pruefe(schritt);
@@ -289,7 +294,7 @@ async function menue(verwerfen) {
   if (verwerfen || !K) K = await api("/api/konfig");
   modus = "aendern";
   if (!FUNDE.length) {  // Geräte der gespeicherten Einrichtung frisch einlesen
-    const hosts = [...new Set(["netz", "akku", "pv", "wp", "wallbox", "geraet"].map((t) => K[t]?.id).filter(Boolean).map((id) => new URL(id.replace(/^\w+:/, "http:")).hostname))];
+    const hosts = [...new Set(["netz", "akku", "pv", "wp", "wallbox", "geraet"].map((t) => K[t]?.id).filter((id) => id && !id.startsWith("ocpp:")).map((id) => new URL(id.replace(/^\w+:/, "http:")).hostname))];
     try { FUNDE = await api("/api/suche", { method: "POST", body: { hosts } }); } catch {}
   }
   $("#kopfknopf").hidden = true;

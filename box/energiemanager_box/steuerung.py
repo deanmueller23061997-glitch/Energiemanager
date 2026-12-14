@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import ocpp_zentrale
 from .dienste import Dienste
 from .geraete import GoE, Shelly, SunSpec
 from .logik import SPANNUNG, STANDARD, Hysterese, entscheide
@@ -23,7 +24,7 @@ def kw(w):
     return f"{abs(w) / 1000:.1f}".replace(".", ",") + " kW"
 
 
-SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec", "wp": "shelly", "geraet": "shelly", "wallbox": "goe"}
+SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec", "wp": "shelly", "geraet": "shelly", "wallbox": "goe|ocpp"}
 
 
 def _zahl(x) -> bool:
@@ -35,7 +36,7 @@ def _id_ok(gid, schema: str) -> bool:
         u = urlparse(gid)
         u.port  # wirft bei ungültigem Port
         int(u.path.strip("/") or 0)
-        return u.scheme == schema and bool(u.hostname)
+        return u.scheme in schema.split("|") and bool(u.hostname)
     except (TypeError, ValueError, AttributeError):
         return False
 
@@ -193,9 +194,15 @@ class Steuerung:
                     _LOG.warning("%s nicht in Ruhe versetzt: %s", v.get("id"), ex)
         if wb := teile.get("wallbox"):
             try:
-                await GoE(urlparse(wb["id"]).netloc).freigeben()
+                await self._wallbox(wb).freigeben()
             except Exception as ex:
                 _LOG.warning("Wallbox %s nicht freigegeben: %s", wb.get("id"), ex)
+
+    @staticmethod
+    def _wallbox(wb: dict):
+        """go-e (goe://HOST) oder OCPP-Ladepunkt (ocpp://ChargePointId), beide mit zustand/setze/freigeben."""
+        u = urlparse(wb["id"])
+        return ocpp_zentrale.ladepunkt(u.netloc) if u.scheme == "ocpp" else GoE(u.netloc)
 
     @staticmethod
     def _shelly(teil: dict) -> Shelly:
@@ -259,7 +266,7 @@ class Steuerung:
         zust = {}
         if wb := k.get("wallbox"):
             try:
-                zust["wallbox"] = await GoE(urlparse(wb["id"]).netloc).zustand()
+                zust["wallbox"] = await self._wallbox(wb).zustand()
             except Exception as e:
                 _LOG.warning("Wallbox %s nicht erreichbar: %s", wb["id"], e)
                 zust["wallbox"] = None
@@ -330,7 +337,7 @@ class Steuerung:
                     _LOG.info("Probelauf: Wallbox würde %s", f"mit {a} A laden" if a else "pausieren")
                 else:
                     try:
-                        await GoE(urlparse(wb["id"]).netloc).setze(bool(a), a)
+                        await self._wallbox(wb).setze(bool(a), a)
                     except Exception as ex:
                         _LOG.warning("Schalten der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
 
