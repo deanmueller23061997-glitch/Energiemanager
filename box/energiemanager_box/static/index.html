@@ -75,7 +75,7 @@ const api = async (pfad, opt = {}) => {
 
 let K = null, FUNDE = [], schritt = 0, modus = "neu", fehler = "", timer = null;
 const SCHRITTE = ["Stromzähler", "Batteriespeicher", "Sonne und Strompreis", "Wärmepumpe", "Wallbox", "Weiteres Gerät", "Probelauf"];
-const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => f.art === "goe");
+const ss = () => FUNDE.filter((f) => f.art === "sunspec"), sh = () => FUNDE.filter((f) => f.art === "shelly"), gb = () => FUNDE.filter((f) => ["goe", "keba"].includes(f.art));
 const fund = (id) => FUNDE.find((f) => f.id === id);
 
 /* ---------- Anmeldung ---------- */
@@ -182,7 +182,7 @@ function feldHTML() {
     <label>SG-Ready-Schalter<select data-t="wp">${opt(sh(), w?.id, "– habe ich nicht –")}</select></label>
     ${w ? `<label>Leistungsaufnahme in Watt<input data-t="wp.leistung_w" inputmode="numeric" value="${esc(w.leistung_w)}"></label>` : ""}`; }
   if (schritt === 4) { const b = k.wallbox;
-    return `<p class="mut">Freiwillig: Die Wallbox lädt das Auto mit Sonnenstrom. Unterstützt wird go-e; in der go-e-App muss die lokale HTTP-API v2 eingeschaltet sein.</p>
+    return `<p class="mut">Freiwillig: Die Wallbox lädt das Auto mit Sonnenstrom. Unterstützt werden go-e (in der go-e-App die lokale HTTP-API v2 einschalten) und KEBA KeContact P20/P30 der c- und x-Serie (UDP-Schnittstelle an der Wallbox per DIP-Schalter einschalten, durch die Elektrofachkraft).</p>
     <label>Wallbox<select data-t="wallbox">${opt(gb(), b?.id, "– habe ich nicht –")}</select>${erkannt(b)}</label>
     ${b ? `<label>Anschluss<select data-t="wallbox.phasen">${[[3, "Dreiphasig"], [1, "Einphasig"]].map(([v, n]) => `<option value="${v}" ${+b.phasen === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
     <label>Mindeststrom in A<input data-t="wallbox.min_a" inputmode="numeric" value="${esc(b.min_a)}"><span class="hinweis">Darunter laden die meisten Autos nicht, meist 6 A.</span></label>

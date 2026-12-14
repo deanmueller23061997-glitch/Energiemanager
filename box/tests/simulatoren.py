@@ -1,6 +1,7 @@
-"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2, go-e Charger."""
+"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2, go-e Charger, KEBA."""
 from __future__ import annotations
 
+import asyncio
 import json
 
 from aiohttp import web
@@ -111,3 +112,47 @@ class GoESim:
 
     async def stopp(self):
         await self.runner.cleanup()
+
+
+class KebaSim(asyncio.DatagramProtocol):
+    """KEBA KeContact P30 mit UDP-Schnittstelle. Antwortet wie das Gerät an denselben Port des Absenders.
+    plug 7 = Auto angesteckt und verriegelt; ohne Freigabe (ena 0) lädt es nicht."""
+
+    def __init__(self, host, port=17090, plug=7, curr_hw=32000):
+        self.host, self.port, self.befehle, self.stumm = host, port, [], False
+        self.w = {"Plug": plug, "Enable sys": 1, "Curr user": 32000, "Curr HW": curr_hw}
+
+    def bericht(self, n):
+        w, laedt = self.w, self.w["Plug"] >= 5 and self.w["Enable sys"] == 1
+        max_curr = min(w["Curr user"], w["Curr HW"])
+        if n == 1:
+            return {"ID": "1", "Product": "KC-P30-EC240422-E00", "Serial": "12345678", "Firmware": "P30 v 3.10.16"}
+        if n == 2:
+            return {"ID": "2", "State": 3 if laedt else 2 if w["Plug"] >= 5 else 1, "Plug": w["Plug"],
+                    "Enable sys": w["Enable sys"], "Enable user": w["Enable sys"], "Max curr": max_curr,
+                    "Curr HW": w["Curr HW"], "Curr user": w["Curr user"], "Serial": "12345678"}
+        i = max_curr if laedt else 0
+        return {"ID": "3", "U1": 230, "U2": 230, "U3": 230, "I1": i, "I2": i, "I3": i, "P": i * 690, "E pres": 0}
+
+    def datagram_received(self, data, addr):
+        if self.stumm:
+            return
+        t = data.decode().strip()
+        if t.startswith("report "):
+            a = json.dumps(self.bericht(int(t.split()[1])))
+        else:
+            self.befehle.append(t)
+            cmd, _, wert = t.partition(" ")
+            if cmd == "ena" and wert in ("0", "1"):
+                self.w["Enable sys"], a = int(wert), "TCH-OK :done"
+            elif cmd == "curr" and wert.isdigit() and 6000 <= int(wert) <= 63000:
+                self.w["Curr user"], a = int(wert), "TCH-OK :done"
+            else:
+                a = "TCH-ERR"
+        self.tr.sendto(a.encode(), (addr[0], self.port))
+
+    async def start(self):
+        self.tr, _ = await asyncio.get_running_loop().create_datagram_endpoint(lambda: self, local_addr=(self.host, self.port))
+
+    async def stopp(self):
+        self.tr.close()
