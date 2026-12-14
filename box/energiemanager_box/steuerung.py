@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from .dienste import Dienste
 from .akkus import Huawei, Kostal
-from .geraete import GoE, Shelly, SunSpec
+from .geraete import GoE, Keba, Shelly, SunSpec
 from .logik import SPANNUNG, STANDARD, Hysterese, entscheide
 
 _LOG = logging.getLogger(__name__)
@@ -24,19 +24,21 @@ def kw(w):
     return f"{abs(w) / 1000:.1f}".replace(".", ",") + " kW"
 
 
-SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": "sunspec|huawei", "wp": "shelly", "geraet": "shelly", "wallbox": "goe"}
+WALLBOXEN = {"goe": GoE, "keba": Keba}  # ID-Schema -> Treiber, alle mit zustand(), setze(), freigeben()
+SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": ("sunspec", "huawei"), "wp": "shelly", "geraet": "shelly",
+          "wallbox": tuple(WALLBOXEN)}
 
 
 def _zahl(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _id_ok(gid, schema: str) -> bool:
+def _id_ok(gid, schema: str | tuple) -> bool:
     try:
         u = urlparse(gid)
         u.port  # wirft bei ungültigem Port
         int(u.path.strip("/") or 0)
-        return u.scheme in schema.split("|") and bool(u.hostname)
+        return u.scheme in ((schema,) if isinstance(schema, str) else schema) and bool(u.hostname)
     except (TypeError, ValueError, AttributeError):
         return False
 
@@ -191,7 +193,7 @@ class Steuerung:
 
     async def _ruhe(self, teile: dict | None = None) -> None:
         """Sicherer Grundzustand: Geräte verhalten sich wie ohne Energiemanager.
-        Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Normalbetrieb), Wallbox neutral (frc 0)."""
+        Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Normalbetrieb), Wallbox freigegeben."""
         teile = self.k if teile is None else teile
         if teile is self.k:
             await self._begrenze_laden()
@@ -203,9 +205,14 @@ class Steuerung:
                     _LOG.warning("%s nicht in Ruhe versetzt: %s", v.get("id"), ex)
         if wb := teile.get("wallbox"):
             try:
-                await GoE(urlparse(wb["id"]).netloc).freigeben()
+                await self._wallbox(wb).freigeben()
             except Exception as ex:
                 _LOG.warning("Wallbox %s nicht freigegeben: %s", wb.get("id"), ex)
+
+    @staticmethod
+    def _wallbox(wb: dict):
+        u = urlparse(wb["id"])
+        return WALLBOXEN[u.scheme](u.netloc)
 
     @staticmethod
     def _shelly(teil: dict) -> Shelly:
@@ -269,7 +276,7 @@ class Steuerung:
         zust = {}
         if wb := k.get("wallbox"):
             try:
-                zust["wallbox"] = await GoE(urlparse(wb["id"]).netloc).zustand()
+                zust["wallbox"] = await self._wallbox(wb).zustand()
             except Exception as e:
                 _LOG.warning("Wallbox %s nicht erreichbar: %s", wb["id"], e)
                 zust["wallbox"] = None
@@ -295,7 +302,7 @@ class Steuerung:
              "preis_ct": preis, "preis_mittel_ct": None}
         zw = zust.get("wallbox")
         if zw:  # nur ein tatsächlich ladendes Auto zählt als Verbrauch; ein volles Auto blockiert sonst andere Geräte
-            zw["an"] = zw["frc"] == 2 and zw["laedt"]
+            zw["an"] = zw["freigabe"] is True and zw["laedt"]
             if zw["an"] and zw.get("leistung_w") and zw["ampere"]:  # einphasig ladendes Auto an 3-phasiger Box
                 zw["phasen"] = max(1, min(3, round(zw["leistung_w"] / (zw["ampere"] * SPANNUNG))))
         z = {"verbraucher": {}, "wallbox": {**wb, **zw, "ampere": zw["ampere"] or 0, "seit": self.seit.get(wb["id"], 0),
@@ -333,14 +340,14 @@ class Steuerung:
                 except Exception as ex:
                     _LOG.warning("Schalten von %s fehlgeschlagen: %s", v["id"], ex)
             a = e["wallbox_a"]
-            if zw and (zw["frc"] != (2 if a else 1) or (a and abs((zw["ampere"] or 0) - a) >= 2)):  # Totzone schont die Wallbox
+            if zw and (zw["freigabe"] != bool(a) or (a and abs((zw["ampere"] or 0) - a) >= 2)):  # Totzone schont die Wallbox
                 if bool(a) != zw["an"]:
                     self.seit[wb["id"]] = time.time()
                 if c["probelauf"]:
                     _LOG.info("Probelauf: Wallbox würde %s", f"mit {a} A laden" if a else "pausieren")
                 else:
                     try:
-                        await GoE(urlparse(wb["id"]).netloc).setze(bool(a), a)
+                        await self._wallbox(wb).setze(bool(a), a)
                     except Exception as ex:
                         _LOG.warning("Schalten der Wallbox %s fehlgeschlagen: %s", wb["id"], ex)
 

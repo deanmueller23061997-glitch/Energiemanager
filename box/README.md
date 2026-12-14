@@ -10,6 +10,7 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
   - Akku am **Huawei SUN2000** (LUNA2000) über die Huawei-Register (Ladestand, Leistung, Ladegrenze)
   - Wärmepumpe (SG Ready) und weitere Geräte über **Shelly**-Relais und -Steckdosen (Gen1 und Gen2+)
   - Wallbox **go-e Charger** über die lokale HTTP-API v2: lädt das Auto mit Überschuss, Ladestrom passt sich an (in der go-e-App „lokale HTTP-API v2“ einschalten)
+  - Wallbox **KEBA KeContact P20/P30** (c- und x-Serie) über die lokale UDP-Schnittstelle (Port 7090): die UDP-Schnittstelle muss an der Wallbox per DIP-Schalter eingeschaltet sein (DSW1.3, Arbeit für die Elektrofachkraft, Wallbox dabei spannungsfrei). Die Box belegt dafür selbst UDP-Port 7090, weil KEBA nur dorthin antwortet.
 - **Börsenstrompreis** (aWATTar) und **PV-Prognose** (Forecast.Solar), beide kostenlos und freiwillig
 - **Akku-Ladeleistung steuern** (SunSpec-Modell 124, Huawei, Kostal – siehe unten): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung.
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
@@ -57,7 +58,7 @@ Dann `http://<IP-des-Servers>:8080`. Den Einrichtungscode zeigt `docker logs <co
 
 ## Ruhezustand
 
-Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt ein SunSpec-Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf, Kostal nach seiner eingestellten Zeit; bei Huawei bleibt sie bis zum Neustart der Box; eine gerade pausierte go-e-Wallbox bleibt bis zum Neustart der Box pausiert.
+Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt ein SunSpec-Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf, Kostal nach seiner eingestellten Zeit; bei Huawei bleibt sie bis zum Neustart der Box; eine gerade pausierte Wallbox (go-e, KEBA) bleibt bis zum Neustart der Box pausiert. Bei KEBA heißt „neutral“: freigegeben mit dem an der Wallbox eingestellten Höchststrom.
 
 ## Sicherheit
 
@@ -88,6 +89,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Huawei SUN2000 mit LUNA2000, Kostal PLENTICORE, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Huawei SUN2000 mit LUNA2000, Kostal PLENTICORE, Shelly Gen2, go-e Charger, KEBA KeContact über UDP) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, MQTT-Anmeldung per Client-Zertifikat, Akku-Ladebegrenzung für SMA und über SunSpec-Modell 802, Kostal PLENTICORE G3 über die Register 1280 ff. mit eigener Rückfallzeit (ab Firmware 03.05), Update-Anzeige in der Web-App.
+Geplant: weitere Wallboxen (OCPP), KEBA-Ausfallsicherung („failsafe“) gegen Pause beim Ausfall der Box, Phasenumschaltung, MQTT-Anmeldung per Client-Zertifikat, Akku-Ladebegrenzung für SMA und über SunSpec-Modell 802, Kostal PLENTICORE G3 über die Register 1280 ff. mit eigener Rückfallzeit.

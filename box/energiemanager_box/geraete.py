@@ -3,15 +3,18 @@
 SunSpec über Modbus TCP: Wechselrichter, Zähler, Speicher vieler Hersteller (Fronius, SMA, Kostal, SolarEdge …).
 Shelly: Relais und Schaltsteckdosen über die lokale HTTP-Schnittstelle (Gen1 und Gen2+).
 go-e Charger: Wallbox über die lokale HTTP-API v2 (Schlüssel laut github.com/goecharger/go-eCharger-API-v2).
+KEBA KeContact P20/P30 (c- und x-Serie): Wallbox über die lokale UDP-Schnittstelle, Port 7090 (KEBA „UDP Programmers Guide“).
 Registerlagen laut SunSpec-Modelldefinitionen (pysunspec2), Offsets ab Modellbeginn inkl. ID und L.
 """
 from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import socket
 import time
+import weakref
 
 import aiohttp
 from pymodbus.client import AsyncModbusTcpClient
@@ -199,8 +202,10 @@ class GoE:
         d = await self._get("/api/status", filter="car,amp,frc,nrg")
         nrg = d.get("nrg") or []
         # car: 1 bereit ohne Auto, 2 lädt, 3 wartet auf Auto, 4 fertig, 0/5 Fehler; nrg[11] = Gesamtleistung
+        # freigabe: True = Laden erzwungen, False = gesperrt, None = neutral (die Wallbox entscheidet selbst)
         return {"verbunden": d.get("car") in (2, 3, 4), "laedt": d.get("car") == 2, "ampere": d.get("amp"),
-                "leistung_w": nrg[11] if len(nrg) > 11 else None, "frc": d.get("frc")}
+                "leistung_w": nrg[11] if len(nrg) > 11 else None, "frc": d.get("frc"),
+                "freigabe": {2: True, 1: False}.get(d.get("frc"))}
 
     async def setze(self, laden: bool, ampere: int | None = None) -> None:
         # frc 2 = Laden erzwingen, 1 = Laden sperren (0 neutral würde beim Anstecken ungesteuert laden)
@@ -209,6 +214,121 @@ class GoE:
     async def freigeben(self) -> None:
         """frc 0: Wallbox lädt wieder nach ihren eigenen Einstellungen (Automatik aus)."""
         await self._get("/api/set", frc=0)
+
+
+KEBA_PORT = 7090
+KEBA_BIND = "0.0.0.0"  # lokale Adresse; Tests setzen eine eigene, weil KEBA stets an Port 7090 des Absenders antwortet
+KEBA_ABSTAND_S = 0.1   # Mindestabstand zwischen zwei Befehlen an dieselbe Wallbox (UDP Programmers Guide)
+_keba_sperren: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_keba_zuletzt: dict[str, float] = {}
+
+
+class _Empfang(asyncio.DatagramProtocol):
+    def __init__(self) -> None:
+        self.q: asyncio.Queue = asyncio.Queue()
+        self.zu = asyncio.get_running_loop().create_future()
+
+    def datagram_received(self, data, addr) -> None:
+        self.q.put_nowait((addr[0], data.decode("utf-8", "ignore").strip()))
+
+    def connection_lost(self, exc) -> None:
+        self.zu.set_result(None)
+
+
+async def _keba_udp(befehl: str, hosts: list[str], port: int, passt, zeit: float) -> dict[str, str]:
+    """befehl an alle hosts senden, je Host die erste passende Antwort sammeln.
+
+    Die Antwort kommt an Port 7090 des Absenders, also muss die Box selbst diesen Port belegen. Eine Sperre je
+    Ereignisschleife sorgt dafür, dass Suche und Steuerung ihn nicht gleichzeitig öffnen.
+    """
+    loop = asyncio.get_running_loop()
+    async with _keba_sperren.setdefault(loop, asyncio.Lock()):
+        tr, pr = await loop.create_datagram_endpoint(_Empfang, local_addr=(KEBA_BIND, port))
+        try:
+            for h in hosts:
+                if (rest := _keba_zuletzt.get(h, 0) + KEBA_ABSTAND_S - time.monotonic()) > 0:
+                    await asyncio.sleep(rest)
+                tr.sendto(befehl.encode(), (h, port))
+                _keba_zuletzt[h] = time.monotonic()
+            out, ende = {}, loop.time() + zeit
+            while len(out) < len(hosts) and (rest := ende - loop.time()) > 0:
+                try:
+                    h, text = await asyncio.wait_for(pr.q.get(), rest)
+                except asyncio.TimeoutError:
+                    break
+                try:  # die Wallbox meldet sich auch ungefragt (z. B. {"State": 2}) – nur passende Antworten zählen
+                    if h in hosts and h not in out and passt(text):
+                        out[h] = text
+                except ValueError:
+                    pass
+            return out
+        finally:
+            tr.close()
+            await pr.zu  # Socket erst danach wirklich frei, sonst schlägt das nächste Binden fehl
+
+
+def _bericht_passt(n):
+    return lambda t: t.startswith("{") and str(json.loads(t).get("ID")) == str(n)
+
+
+class Keba:
+    """KEBA KeContact P20/P30 (c- und x-Serie). Die UDP-Schnittstelle muss an der Wallbox per DIP-Schalter
+    eingeschaltet sein (DSW1.3 = ON laut Installationsanleitung/UDP Programmers Guide)."""
+
+    def __init__(self, host: str, port: int = KEBA_PORT) -> None:
+        if ":" in host:  # Netloc aus der ID "keba://HOST[:PORT]"
+            host, p = host.rsplit(":", 1)
+            port = int(p)
+        self.host, self.port = host, port
+
+    async def _frage(self, befehl: str, passt, versuche: int = 2) -> str:
+        for _ in range(versuche):  # UDP kann Pakete verlieren; alle Befehle hier sind wiederholbar
+            if t := (await _keba_udp(befehl, [self.host], self.port, passt, 1.5)).get(self.host):
+                return t
+        raise IOError(f"KEBA {self.host} antwortet nicht auf „{befehl}“")
+
+    async def _bericht(self, n: int) -> dict:
+        return json.loads(await self._frage(f"report {n}", _bericht_passt(n)))
+
+    async def _befehl(self, befehl: str) -> None:
+        t = await self._frage(befehl, lambda t: t.startswith("TCH-"))
+        if not t.startswith("TCH-OK"):  # z. B. "TCH-ERR"
+            raise IOError(f"KEBA {self.host} lehnt „{befehl}“ ab: {t}")
+
+    async def zustand(self) -> dict:
+        r2, r3 = await self._bericht(2), await self._bericht(3)
+        # State: 0 Start, 1 nicht bereit, 2 bereit, 3 lädt, 4 Fehler, 5 Autorisierung abgelehnt.
+        # Plug: 0 frei, 1/3 Kabel an der Box, 5/7 Kabel auch am Auto. Ströme in mA, P in mW.
+        return {"verbunden": (r2.get("Plug") or 0) >= 5, "laedt": r2.get("State") == 3,
+                "ampere": round((r2.get("Max curr") or 0) / 1000),
+                "leistung_w": r3["P"] / 1000 if isinstance(r3.get("P"), (int, float)) else None,
+                "freigabe": r2.get("Enable sys") == 1}
+
+    async def setze(self, laden: bool, ampere: int | None = None) -> None:
+        if not laden:
+            return await self._befehl("ena 0")
+        if ampere:  # erst den Strom, dann freigeben: sonst lädt das Auto kurz mit dem alten, höheren Strom
+            await self._befehl(f"curr {min(63000, max(6000, int(ampere) * 1000))}")
+        await self._befehl("ena 1")
+
+    async def freigeben(self) -> None:
+        """Wie ohne Energiemanager: freigeben mit dem Höchststrom der Wallbox (Curr HW, per DIP-Schalter)."""
+        hw = (await self._bericht(2)).get("Curr HW") or 0
+        if hw >= 6000:
+            await self._befehl(f"curr {min(63000, hw)}")
+        await self._befehl("ena 1")
+
+
+async def _suche_keba(hosts: list[str], port: int) -> list[dict]:
+    """Unicast „report 1“ an alle Hosts der Suche; Antwort enthält Produktbezeichnung und Seriennummer."""
+    try:
+        antworten = await _keba_udp("report 1", hosts, port, _bericht_passt(1), 1.5)
+    except OSError as e:  # Port 7090 belegt o. Ä.: Suche der anderen Geräte nicht stören
+        _LOG.warning("KEBA-Suche nicht möglich: %s", e)
+        return []
+    h_id = lambda h: f"keba://{h}" + (f":{port}" if port != KEBA_PORT else "")  # noqa: E731
+    return [{"art": "keba", "id": h_id(h), "host": h, "name": json.loads(t).get("Product") or "KEBA KeContact"}
+            for h, t in antworten.items()]
 
 
 def eigenes_netz() -> ipaddress.IPv4Network:
@@ -267,8 +387,9 @@ async def _pruefe_goe(host, port):
     return {"art": "goe", "id": f"goe://{h}", "host": h, "name": d.get("fna") or d.get("typ") or "go-e Charger"}
 
 
-async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_port: int = 80) -> list[dict]:
-    """Sucht im Heimnetz nach SunSpec-Geräten, Huawei-Wechselrichtern, Shellys und go-e-Wallboxen. Dauert wenige Sekunden."""
+async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_port: int = 80,
+                keba_port: int = KEBA_PORT) -> list[dict]:
+    """Sucht im Heimnetz nach SunSpec-Geräten, Huawei-Wechselrichtern, Shellys, go-e- und KEBA-Wallboxen."""
     from .akkus import Huawei  # akkus.py baut auf SunSpec auf
     hosts = hosts or [str(h) for h in eigenes_netz().hosts()]
     sem = asyncio.Semaphore(64)
@@ -314,5 +435,6 @@ async def suche(hosts: list[str] | None = None, modbus_port: int = 502, http_por
                 if g := await _pruefe_goe(h, http_port):
                     funde.append(g)
 
-    await asyncio.gather(*(ein_host(h) for h in hosts))
+    *_, keba = await asyncio.gather(*(ein_host(h) for h in hosts), _suche_keba(hosts, keba_port))
+    funde.extend(keba)
     return sorted(funde, key=lambda f: (f["art"] not in ("sunspec", "huawei"), f["id"]))
