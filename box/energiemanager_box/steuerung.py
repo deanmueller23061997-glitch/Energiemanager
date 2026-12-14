@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import ocpp_zentrale
 from .dienste import Dienste
 from .akkus import Huawei, Kostal
 from .geraete import GoE, Keba, Shelly, SunSpec
@@ -26,7 +27,7 @@ def kw(w):
 
 WALLBOXEN = {"goe": GoE, "keba": Keba}  # ID-Schema -> Treiber, alle mit zustand(), setze(), freigeben()
 SCHEMA = {"netz": "sunspec", "pv": "sunspec", "akku": ("sunspec", "huawei"), "wp": "shelly", "geraet": "shelly",
-          "wallbox": tuple(WALLBOXEN)}
+          "wallbox": (*WALLBOXEN, "ocpp")}
 
 
 def _zahl(x) -> bool:
@@ -211,8 +212,9 @@ class Steuerung:
 
     @staticmethod
     def _wallbox(wb: dict):
+        """go-e, KEBA (Treiber je Schema) oder OCPP-Ladepunkt (ocpp://ChargePointId), alle mit zustand/setze/freigeben."""
         u = urlparse(wb["id"])
-        return WALLBOXEN[u.scheme](u.netloc)
+        return ocpp_zentrale.ladepunkt(u.netloc) if u.scheme == "ocpp" else WALLBOXEN[u.scheme](u.netloc)
 
     @staticmethod
     def _shelly(teil: dict) -> Shelly:

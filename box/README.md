@@ -11,6 +11,7 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
   - Wärmepumpe (SG Ready) und weitere Geräte über **Shelly**-Relais und -Steckdosen (Gen1 und Gen2+)
   - Wallbox **go-e Charger** über die lokale HTTP-API v2: lädt das Auto mit Überschuss, Ladestrom passt sich an (in der go-e-App „lokale HTTP-API v2“ einschalten)
   - Wallbox **KEBA KeContact P20/P30** (c- und x-Serie) über die lokale UDP-Schnittstelle (Port 7090): die UDP-Schnittstelle muss an der Wallbox per DIP-Schalter eingeschaltet sein (DSW1.3, Arbeit für die Elektrofachkraft, Wallbox dabei spannungsfrei). Die Box belegt dafür selbst UDP-Port 7090, weil KEBA nur dorthin antwortet.
+  - Wallboxen mit **OCPP 1.6J** (Easee, Wallbox, Alfen, ABL, Compleo, Zaptec Go, Heidelberg mit Modul …): die Box ist selbst der OCPP-Server, siehe unten
 - **Börsenstrompreis** (aWATTar) und **PV-Prognose** (Forecast.Solar), beide kostenlos und freiwillig
 - **Akku-Ladeleistung steuern** (SunSpec-Modell 124, Huawei, Kostal – siehe unten): Reicht die Prognose, lädt der Akku vormittags nur, was sonst über dem Einspeiselimit abgeregelt würde – die Mittagsspitzen gehen in den Akku statt in die Abregelung.
 - **Später ändern:** „Geräte“ → Komponente ändern → Speichern
@@ -29,6 +30,17 @@ Auswahl im Schritt „Batteriespeicher“ unter „Ladeleistung steuern“ (`akk
 Huawei: Ob 47075 dauerhaft gespeichert wird, ist nicht belegt. Die Box behandelt das Register daher schonend: eine neue Grenze höchstens alle 15 Minuten und nur bei mehr als 500 W Änderung; Aufheben geht immer sofort. Achtung: Aufheben setzt auf das Akku-Maximum – eine im FusionSolar-Portal bewusst kleiner eingestellte Ladeleistung wird dabei überschrieben.
 
 SMA (Sunny Boy Storage, Tripower Smart Energy) ist bewusst nicht dabei: Die bekannten Register 40149/40151 geben eine feste Lade-/Entladeleistung vor, keine Obergrenze – der Akku würde dann nicht mehr dem Hausverbrauch folgen. Eine eindeutig belegte Lade-Obergrenze mit Rückfallverhalten fehlt bisher.
+
+## Wallbox über OCPP 1.6J
+
+Die Box nimmt OCPP-Verbindungen im Heimnetz an Port **8887** an (ändern mit `--ocpp-port`, `0` schaltet aus).
+
+1. In der Wallbox bzw. im Hersteller-Portal als OCPP-Server (Central System, CSMS) `ws://<IP-der-Box>:8887/` eintragen. Die genaue Adresse zeigt der Assistent im Schritt „Wallbox“. Die meisten Wallboxen hängen ihre Kennung (ChargePointId, oft die Seriennummer) selbst an, sonst `ws://<IP-der-Box>:8887/<Kennung>` eintragen. Kennung nur aus Buchstaben, Ziffern, `.`, `_`, `-`.
+2. Im Assistenten „OCPP-Wallboxen neu suchen“ → Wallbox auswählen → Speichern. Erst dann nimmt die Box die Wallbox an; nicht eingetragene Kennungen werden abgewiesen (die Wallbox meldet sich alle 30 s erneut und wird nach dem Speichern angenommen).
+
+**Easee:** OCPP wird über das Easee-Konto eingeschaltet (Easee-Portal bzw. Easee-API „local-ocpp“: `connectivityMode` `DualProtocol`, URL `ws://<IP-der-Box>:8887/`, Firmware ab 344). Die Seriennummer wird als Kennung angehängt. Easee lädt erst nach Freigabe (RFID/App) – die Box startet den Ladevorgang dann selbst (RemoteStartTransaction).
+
+Gesteuert wird über ein Ladeprofil in Ampere (`TxDefaultProfile`, Grenze 0 = Pause), das nach 15 Minuten abläuft und alle 7,5 Minuten erneuert wird: Fällt die Box aus, lädt die Wallbox danach wieder nach ihren eigenen Einstellungen. Im Ruhezustand löscht die Box ihr Profil (`ClearChargingProfile`). Leistung und Strom liest sie aus den MeterValues (`Power.Active.Import`, `Current.Import`) und stellt das bei der Anmeldung der Wallbox ein. Ohne TLS und Passwort (OCPP-Sicherheitsprofil 0) – nur im Heimnetz betreiben, Port 8887 nicht ins Internet freigeben.
 
 ## Home Assistant (optional)
 
@@ -58,7 +70,7 @@ Dann `http://<IP-des-Servers>:8080`. Den Einrichtungscode zeigt `docker logs <co
 
 ## Ruhezustand
 
-Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt ein SunSpec-Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf, Kostal nach seiner eingestellten Zeit; bei Huawei bleibt sie bis zum Neustart der Box; eine gerade pausierte Wallbox (go-e, KEBA) bleibt bis zum Neustart der Box pausiert. Bei KEBA heißt „neutral“: freigegeben mit dem an der Wallbox eingestellten Höchststrom.
+Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fehler und beim Beenden stellt die Box einmal den Ruhezustand her: Akku ohne Ladegrenze, SG-Ready-Relais und Steckdose aus (Wärmepumpe im Normalbetrieb), Wallbox neutral (lädt nach ihren eigenen Einstellungen; OCPP: Ladeprofil gelöscht). Abgewählte Geräte werden ebenso zurückgesetzt. Das ist der einzige Schreibzugriff im Probelauf. Fällt die Box selbst schlagartig aus (z. B. Stromausfall), hebt der Wechselrichter die Ladegrenze nach spätestens 15 Minuten selbst auf; eine gerade pausierte go-e-Wallbox bleibt bis zum Neustart der Box pausiert, eine OCPP-Wallbox lädt nach spätestens 15 Minuten wieder normal. Bei KEBA heißt „neutral“: freigegeben mit dem an der Wallbox eingestellten Höchststrom.
 
 ## Sicherheit
 
@@ -89,6 +101,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Huawei SUN2000 mit LUNA2000, Kostal PLENTICORE, Shelly Gen2, go-e Charger, KEBA KeContact über UDP) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Huawei SUN2000 mit LUNA2000, Kostal PLENTICORE, Shelly Gen2, go-e Charger, KEBA KeContact über UDP, OCPP-1.6J-Wallbox) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: weitere Wallboxen (OCPP), KEBA-Ausfallsicherung („failsafe“) gegen Pause beim Ausfall der Box, Phasenumschaltung, MQTT-Anmeldung per Client-Zertifikat, Akku-Ladebegrenzung für SMA und über SunSpec-Modell 802, Kostal PLENTICORE G3 über die Register 1280 ff. mit eigener Rückfallzeit.
+Geplant: OCPP mit Passwort (Sicherheitsprofil 1) und TLS, KEBA-Ausfallsicherung („failsafe“), Phasenumschaltung, MQTT-Anmeldung per Client-Zertifikat, Akku-Ladebegrenzung für SMA und über SunSpec-Modell 802, Kostal PLENTICORE G3 über die Register 1280 ff. mit eigener Rückfallzeit.

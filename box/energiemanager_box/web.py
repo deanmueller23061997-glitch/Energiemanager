@@ -15,7 +15,8 @@ from pathlib import Path
 from aiohttp import web
 
 from . import mqtt, update
-from .geraete import suche
+from .geraete import eigene_ip, suche
+from .ocpp_zentrale import Zentrale
 from .steuerung import Steuerung, pruefe_konfig
 
 STATIC = Path(__file__).parent / "static"
@@ -93,8 +94,9 @@ class Sperre:
 
 
 def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = None,
-             scan_ports: tuple[int, int] = (502, 80)) -> web.Application:
+             scan_ports: tuple[int, int] = (502, 80), ocpp: tuple[str, int] | None = None) -> web.Application:
     st = Steuerung(daten / "konfig.json")
+    oz = Zentrale(lambda: st.k, *ocpp) if ocpp else None  # (Adresse, Port); ohne: keine OCPP-Wallboxen
     mq = mqtt.Mqtt(st, daten)
     zg = Zugang(daten / "zugang.json")
     sp = Sperre()
@@ -185,7 +187,12 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
     async def suchen(req):
         d = await req.json() if req.can_read_body else {}
         return web.json_response(await suche(d.get("hosts") or scan_hosts, d.get("modbus_port", scan_ports[0]),
-                                             d.get("http_port", scan_ports[1])))
+                                             d.get("http_port", scan_ports[1])) + (oz.funde() if oz else []))
+
+    async def ocpp_info(req):
+        """Adresse, die in der Wallbox als OCPP-Server einzutragen ist, und verbundene neue Ladepunkte."""
+        return web.json_response({"adresse": f"ws://{eigene_ip()}:{ocpp[1]}/" if oz else None,
+                                  "funde": oz.funde() if oz else []})
 
     async def automatik(req):
         st.setze_automatik(bool((await req.json()).get("an")))
@@ -219,12 +226,18 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
     app.add_routes([web.get("/", index), web.get("/api/sitzung", sitzung), web.post("/api/passwort", passwort),
                     web.post("/api/anmelden", anmelden), web.get("/api/status", status),
                     web.get("/api/konfig", konfig_holen), web.put("/api/konfig", konfig_setzen),
-                    web.post("/api/suche", suchen), web.post("/api/automatik", automatik),
+                    web.post("/api/suche", suchen), web.get("/api/ocpp", ocpp_info),
+                    web.post("/api/automatik", automatik),
                     web.get("/api/update", update_pruefen), web.post("/api/update", update_installieren),
                     web.get("/manifest.webmanifest", lambda r: web.FileResponse(STATIC / "manifest.webmanifest")),
                     web.get("/icon.svg", lambda r: web.FileResponse(STATIC / "icon.svg"))])
 
     async def start(app):
+        if oz:
+            try:
+                await oz.start()
+            except OSError as ex:  # z. B. Port belegt: Box läuft ohne OCPP-Wallboxen weiter
+                _LOG.error("OCPP-Zentrale nicht gestartet: %s", ex)
         app["lauf"] = asyncio.create_task(st.lauf(intervall))
         mq.start()
 
@@ -232,6 +245,8 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
         await mq.stopp()
         app["lauf"].cancel()
         await asyncio.wait([app["lauf"]], timeout=5)  # Steuerschleife hebt dabei die Akku-Ladebegrenzung auf
+        if oz:  # erst danach: der Ruhezustand gibt die OCPP-Wallbox noch frei
+            await oz.stopp()
 
     app.on_startup.append(start)
     app.on_cleanup.append(stopp)

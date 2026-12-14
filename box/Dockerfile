@@ -6,6 +6,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY energiemanager_box ./energiemanager_box
 USER energie
 VOLUME /daten
-EXPOSE 8080
+EXPOSE 8080 8887
 # network_mode: host empfohlen, damit die Gerätesuche das Heimnetz sieht
 CMD ["python", "-m", "energiemanager_box", "--port", "8080", "--daten", "/daten"]

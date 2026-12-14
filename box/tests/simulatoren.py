@@ -1,10 +1,13 @@
-"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2, go-e Charger, KEBA."""
+"""Simulierte Geräte für Tests: SunSpec-Wechselrichter mit Zähler und Batterie, Shelly Gen2, go-e Charger, KEBA, OCPP-1.6J-Ladepunkt."""
 from __future__ import annotations
 
 import asyncio
 import json
 
 from aiohttp import web
+from ocpp.routing import after, on
+from ocpp.v16 import ChargePoint, call, call_result
+from websockets.asyncio.client import connect
 from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
 from pymodbus.server import ModbusTcpServer
 
@@ -187,3 +190,80 @@ class KebaSim(asyncio.DatagramProtocol):
 
     async def stopp(self):
         self.tr.close()
+
+
+class _SimPunkt(ChargePoint):
+    """Ladepunkt-Seite: beantwortet die Befehle der Zentrale und meldet danach den neuen Zustand."""
+
+    def __init__(self, sim):
+        super().__init__(sim.cpid, sim.ws)
+        self.sim = sim
+
+    @on("SetChargingProfile")
+    def _profil(self, connector_id, cs_charging_profiles):
+        self.sim.befehle.append(("SetChargingProfile", cs_charging_profiles))
+        self.sim.grenze = cs_charging_profiles["charging_schedule"]["charging_schedule_period"][0]["limit"]
+        return call_result.SetChargingProfile(status="Accepted")
+
+    @on("ClearChargingProfile")
+    def _loeschen(self, **d):
+        self.sim.befehle.append(("ClearChargingProfile", d))
+        self.sim.grenze = None
+        return call_result.ClearChargingProfile(status="Accepted")
+
+    @on("RemoteStartTransaction")
+    def _fernstart(self, **d):
+        self.sim.befehle.append(("RemoteStartTransaction", d))
+        return call_result.RemoteStartTransaction(status="Accepted")
+
+    @on("ChangeConfiguration")
+    def _konfig(self, key, value):
+        self.sim.befehle.append(("ChangeConfiguration", {key: value}))
+        return call_result.ChangeConfiguration(status="Accepted")
+
+    @after("RemoteStartTransaction")
+    async def _gestartet(self, **_):
+        r = await self.call(call.StartTransaction(connector_id=1, id_tag="Energiemanager", meter_start=0,
+                                                  timestamp="2026-06-01T10:00:00Z"))
+        self.sim.transaktion = r.transaction_id
+        await self.sim.melde()
+
+    @after("SetChargingProfile")
+    async def _nach_profil(self, **_):
+        await self.sim.melde()
+
+    @after("ClearChargingProfile")
+    async def _nach_loeschen(self, **_):
+        await self.sim.melde()
+
+
+class OcppSim:
+    """Wallbox mit OCPP 1.6J, die auf Freigabe wartet (RFID/App): ohne Transaktion „Preparing“."""
+
+    def __init__(self, url, cpid="EH123456", status="Preparing", vendor="Easee", model="Home"):
+        self.url, self.cpid, self.status, self.vendor, self.model = url, cpid, status, vendor, model
+        self.befehle, self.grenze, self.transaktion, self.boot = [], None, None, None
+
+    async def start(self):
+        self.ws = await connect(f"{self.url}/{self.cpid}", subprotocols=["ocpp1.6"], proxy=None)
+        self.cp = _SimPunkt(self)
+        self.task = asyncio.create_task(self.cp.start())
+        self.boot = (await self.cp.call(call.BootNotification(charge_point_vendor=self.vendor,
+                                                              charge_point_model=self.model))).status
+        await self.melde()
+
+    async def melde(self):
+        if self.transaktion:  # Ladeprofil gibt den Strom vor, ohne Profil volle 16 A
+            self.status = "Charging" if self.grenze is None or self.grenze > 0 else "SuspendedEVSE"
+        a = (16 if self.grenze is None else self.grenze) if self.status == "Charging" else 0
+        await self.cp.call(call.StatusNotification(connector_id=1, error_code="NoError", status=self.status))
+        await self.cp.call(call.MeterValues(connector_id=1, meter_value=[{"timestamp": "2026-06-01T10:00:00Z", "sampled_value": [
+            {"value": str(a * 690), "measurand": "Power.Active.Import", "unit": "W"},
+            *({"value": str(a), "measurand": "Current.Import", "phase": f"L{i}", "unit": "A"} for i in (1, 2, 3))]}]))
+
+    def aktionen(self, art):
+        return [d for a, d in self.befehle if a == art]
+
+    async def stopp(self):
+        await self.ws.close()
+        await asyncio.gather(self.task, return_exceptions=True)  # endet mit ConnectionClosed
