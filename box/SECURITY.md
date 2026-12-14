@@ -56,6 +56,8 @@ https://ncsc.gov.ie/cra/ ; Verordnung (EU) 2024/2847, Art. 14 und Art. 71.
 ## Sicherheitsfunktionen der Box (Kurzfassung)
 
 Einrichtungscode für das erste Passwort, Passwort als scrypt-Hash, Sitzungs-Cookie `HttpOnly`/`SameSite=Strict`,
-Sperre nach 10 Fehlversuchen je IP für 15 Minuten, Dienst ohne Root-Rechte, signierte Updates mit Rollback.
+Sperre nach 10 Fehlversuchen je IP für 15 Minuten, Dienst ohne Root-Rechte, signierte Updates mit Rollback
+(in der Web-App angezeigt, Installation nur nach Bestätigung), MQTT zu Home Assistant wahlweise mit TLS und
+stets geprüftem Broker-Zertifikat (Kette und Hostname, optional eigene CA; ohne TLS im Klartext).
 Die Box ist für das Heimnetz gedacht und soll **nicht** direkt aus dem Internet erreichbar sein (kein HTTPS,
 keine Portfreigabe im Router).

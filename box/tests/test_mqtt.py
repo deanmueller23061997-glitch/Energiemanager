@@ -1,6 +1,7 @@
 """Home-Assistant-Anbindung per MQTT gegen einen echten Broker (mosquitto)."""
 import asyncio
 import contextlib
+import getpass
 import json
 import os
 import shutil
@@ -184,5 +185,95 @@ async def test_broker_nicht_erreichbar(tmp_path):
         finally:
             p.terminate()
             p.wait()
+    finally:
+        await mq.stopp()
+
+
+# --- TLS: eigene Test-CA, ein Listener mit passendem und einer mit falschem Hostnamen ---
+P_KLAR, P_TLS, P_FALSCH = 18840, 18841, 18842
+
+
+def openssl(*args, cwd):
+    subprocess.run(["openssl", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def zertifikate(d):
+    """Test-CA und zwei Server-Zertifikate: eins für die Broker-IP, eins für einen anderen Namen."""
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    openssl("req", "-x509", *ec, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Test-CA",
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", cwd=d)
+    for name, san in (("srv", f"IP:{BROKER}"), ("falsch", "DNS:anderer-broker.test")):
+        (d / f"{name}.ext").write_text(f"subjectAltName={san}\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                                       "extendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n")
+        openssl("req", *ec, "-keyout", f"{name}.key", "-out", f"{name}.csr", "-subj", f"/CN={name}", cwd=d)
+        openssl("x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+                "-out", f"{name}.pem", "-days", "2", "-extfile", f"{name}.ext", cwd=d)
+    return (d / "ca.pem").read_text()
+
+
+@pytest.fixture
+async def tls_broker(tmp_path):
+    ca = zertifikate(tmp_path)
+    conf = tmp_path / "tls.conf"
+    # user: als root wechselt mosquitto sonst zum Benutzer "mosquitto" und kann die Testdateien nicht lesen
+    conf.write_text(f"user {getpass.getuser()}\nallow_anonymous true\npersistence false\nlistener {P_KLAR} {BROKER}\n"
+                    + "".join(f"listener {p} {BROKER}\ncertfile {tmp_path}/{n}.pem\nkeyfile {tmp_path}/{n}.key\n"
+                              for p, n in ((P_TLS, "srv"), (P_FALSCH, "falsch"))))
+    p = subprocess.Popen([MOSQUITTO, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        with contextlib.suppress(OSError):
+            _, w = await asyncio.open_connection(BROKER, P_FALSCH)
+            w.close()
+            break
+        await asyncio.sleep(0.05)
+    yield ca
+    p.terminate()
+    p.wait()
+
+
+async def verbindet(m: dict) -> bool:
+    try:
+        async with aiomqtt.Client(BROKER, mqtt.port(m), tls_context=mqtt.tls_kontext(m), timeout=5):
+            return True
+    except aiomqtt.MqttError:
+        return False
+
+
+def test_pruefe_tls():
+    assert mqtt.port({"tls": True}) == 8883 and mqtt.port({}) == 1883 and mqtt.port({"tls": True, "port": 1}) == 1
+    assert mqtt.pruefe({"mqtt": {"host": "ha", "tls": True}}) is None
+    assert mqtt.tls_kontext({"tls": True}).check_hostname  # Prüfung immer an
+    for falsch in ({"tls": "ja"}, {"tls": True, "ca": "kein Zertifikat"}, {"tls": True, "ca": 5}):
+        assert mqtt.pruefe({"mqtt": {"host": "ha", **falsch}}), falsch
+
+
+async def test_tls(tls_broker, tmp_path):
+    ca = tls_broker
+    assert await verbindet({"tls": True, "ca": ca, "port": P_TLS})
+    assert not await verbindet({"tls": True, "port": P_TLS})  # ohne eigene CA: Kette unbekannt
+    assert not await verbindet({"tls": True, "ca": ca, "port": P_FALSCH})  # Zertifikat für anderen Namen
+    assert not await verbindet({"port": P_TLS})  # unverschlüsselt an den TLS-Port
+
+    # Box: mit falschem Hostnamen kein Verbindungsaufbau, Steuerung läuft weiter; mit richtigem Port verbunden
+    app = baue_app(tmp_path / "daten", intervall=3600)
+    st, mq = app["steuerung"], app["mqtt"]
+    k = {"probelauf": True, "netz": {"id": f"sunspec://{N}.22:5020/1", "wert": "netz_w"},
+         "mqtt": {"host": BROKER, "port": P_FALSCH, "tls": True, "ca": ca}}
+    st.speichere(k)
+    mq.start()
+    try:
+        assert (await asyncio.wait_for(st.zyklus(), 10))["status"].startswith("Messung fehlt")
+        await asyncio.sleep(0.5)
+        assert not mq._task.done()
+        async with aiomqtt.Client(BROKER, P_KLAR, identifier="pruefer") as c:
+            await c.subscribe(mq.t_verfuegbar)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(anext(aiter(c.messages)), 0.5)  # nichts angekommen
+        st.speichere({**k, "mqtt": {**k["mqtt"], "port": P_TLS}})
+        await mq.neu_starten()
+        async with aiomqtt.Client(BROKER, P_KLAR, identifier="pruefer") as c:
+            await c.subscribe(mq.t_verfuegbar)
+            m = await asyncio.wait_for(anext(aiter(c.messages)), 10)
+            assert m.payload.decode() == "online"
     finally:
         await mq.stopp()

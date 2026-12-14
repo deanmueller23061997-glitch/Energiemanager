@@ -217,7 +217,43 @@ async def test_update_ueber_web(server, schluessel, basis, tmp_path, monkeypatch
         await c.post("/api/passwort", json={"passwort": "sonnenschein", "einrichtungscode": code})
         d = await (await c.get("/api/update")).json()
         assert d["version"] == "3.0.0" and d["angebot"]["version"] == "3.1.0"
+        assert d["neu"] == "3.1.0" and d["eingeschaltet"] and d["installierbar"] and d["hinweis"] is None
         r = await c.post("/api/update")
         assert r.status == 200 and (await r.json())["version"] == "3.1.0"
         await asyncio.sleep(1.2)
     assert neustarts == [1] and ziel_von(basis) == "versionen/3.1.0"
+
+
+async def test_update_anzeige(server, schluessel, basis, tmp_path, monkeypatch):
+    """GET /api/update für die Web-App: aus, aktuell, Docker, Quelle gestört."""
+    dateien, url = server
+    app = baue_app(tmp_path / "daten", intervall=3600)
+    code = (tmp_path / "daten" / "einrichtungscode.txt").read_text().strip()
+    async with client(app) as c:
+        await c.post("/api/passwort", json={"passwort": "sonnenschein", "einrichtungscode": code})
+        lies = lambda: c.get("/api/update")  # noqa: E731
+        # ohne Update-Quelle bzw. ohne Release-Schlüssel: nur die Version
+        monkeypatch.delenv("EM_UPDATE_URL", raising=False)
+        d = await (await lies()).json()
+        assert d["version"] == update.VERSION and not d["eingeschaltet"] and d["neu"] is None and "fehler" not in d
+        monkeypatch.setenv("EM_UPDATE_URL", url)
+        monkeypatch.setattr(update, "OEFFENTLICHER_SCHLUESSEL", "")
+        assert not (await (await lies()).json())["eingeschaltet"]
+        monkeypatch.setattr(update, "OEFFENTLICHER_SCHLUESSEL", oeffentlich_hex(schluessel))
+        # auf dem neuesten Stand
+        anbieten(dateien, gutes_paket("3.0.0"), schluessel, version="3.0.0")
+        d = await (await lies()).json()
+        assert d["eingeschaltet"] and d["neu"] is None and d["hinweis"] == "Auf dem neuesten Stand."
+        # neuere Version, aber Docker (kein EM_INSTALLATION): anzeigen, nicht installierbar
+        anbieten(dateien, gutes_paket(), schluessel)
+        monkeypatch.delenv("EM_INSTALLATION", raising=False)
+        d = await (await lies()).json()
+        assert d["neu"] == "3.1.0" and not d["installierbar"] and "Docker" in d["hinweis"]
+        assert (await c.post("/api/update")).status == 400
+        monkeypatch.setenv("EM_INSTALLATION", str(basis))
+        assert (await (await lies()).json())["installierbar"]
+        # gefälschte Beschreibung: Fehler mit Version, keine Version angeboten
+        anbieten(dateien, gutes_paket(), Ed25519PrivateKey.generate())
+        r = await lies()
+        d = await r.json()
+        assert r.status == 502 and "Signatur" in d["fehler"] and d["neu"] is None and d["version"] == update.VERSION

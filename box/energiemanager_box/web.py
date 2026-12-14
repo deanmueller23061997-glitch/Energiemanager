@@ -193,10 +193,18 @@ def baue_app(daten: Path, intervall: int = 60, scan_hosts: list[str] | None = No
         return web.json_response(st.status)
 
     async def update_pruefen(req):
+        """Für die Anzeige in der Web-App: laufende Version, ggf. neuere (gültig signierte) Version und Hinweis."""
+        d = {"version": update.VERSION, "eingeschaltet": update.eingeschaltet(), "installierbar": update.installierbar(),
+             "neu": None, "angebot": None, "hinweis": None}
+        if not d["eingeschaltet"]:
+            return web.json_response(d)  # nur die Version anzeigen
         try:
-            return web.json_response({"version": update.VERSION, "angebot": await update.angebot()})
+            a = await update.angebot()
         except update.UpdateFehler as e:
-            return web.json_response({"version": update.VERSION, "fehler": str(e)}, status=502)
+            return web.json_response({**d, "fehler": str(e)}, status=502)
+        d.update(angebot=a, neu=a and a["version"], hinweis="Auf dem neuesten Stand." if not a else None if d["installierbar"]
+                 else "Diese Installation aktualisiert sich nicht selbst – bitte das neue Docker-Image verwenden.")
+        return web.json_response(d)
 
     async def update_installieren(req):
         try:

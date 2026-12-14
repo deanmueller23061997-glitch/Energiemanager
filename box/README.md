@@ -19,10 +19,15 @@ Läuft ohne Home Assistant auf einem kleinen Rechner im Heimnetz und wird im Bro
 Die Box läuft weiter eigenständig; Home Assistant kann zusätzlich mitlesen und die Automatik schalten.
 
 1. In Home Assistant das Add-on **Mosquitto** (MQTT-Broker) und die **MQTT-Integration** einrichten, im Add-on einen Benutzer anlegen.
-2. In der Web-App „Geräte“ → „Home Assistant“ → „Ändern“: Broker-Adresse (meist die von Home Assistant), Port (1883), Benutzer, Passwort → „Speichern“.
+2. In der Web-App „Geräte“ → „Home Assistant“ → „Ändern“: Broker-Adresse (meist die von Home Assistant), Port (1883), Benutzer, Passwort → „Speichern“. Empfohlen: „Verschlüsselt (TLS)“ (siehe unten).
 3. Der **Energiemanager** erscheint per MQTT-Discovery automatisch als Gerät mit: Status, Überschuss (W), Preismodus, Hausverbrauch (W), Schalter Automatik, Probelauf. Ist die Box aus, zeigt Home Assistant sie als „nicht verfügbar“.
 
 Topics: Discovery `homeassistant/device/<id>/config`, Zustand `energiemanager/<id>/zustand` (JSON), Verfügbarkeit `energiemanager/<id>/verfuegbar`, Automatik `energiemanager/<id>/automatik/setzen` (`ON`/`OFF`). Die `<id>` steht in `<daten>/mqtt_id.txt`. Ist der Broker nicht erreichbar, regelt die Box normal weiter und verbindet sich von selbst neu. Das Broker-Passwort liegt in `konfig.json` und wird der Web-App nie angezeigt.
+
+**Verschlüsselt (TLS):** Ohne TLS gehen Benutzer, Passwort und Befehle im Klartext durchs Heimnetz. Mit „Verschlüsselt (TLS)“ verbindet sich die Box auf Port 8883 und prüft immer das Zertifikat des Brokers – Kette **und** Hostname. Die Broker-Adresse muss daher genau so eingetragen werden, wie sie im Zertifikat steht (Name oder IP-Adresse). Einen Schalter „Zertifikat nicht prüfen“ gibt es bewusst nicht: Dann könnte sich jedes Gerät im Netz als Broker ausgeben und das Passwort abgreifen.
+- **Mosquitto-Add-on in Home Assistant:** In der Konfiguration des Add-ons Zertifikat und Schlüssel aus dem Ordner `/ssl` eintragen (`certfile`, `keyfile`) und das Add-on neu starten; der TLS-Port ist 8883. Ein Zertifikat einer öffentlichen Stelle (z. B. Let's Encrypt über das gleichnamige Add-on) wird ohne weiteres Zutun akzeptiert – dann als Broker-Adresse den Namen aus dem Zertifikat eintragen.
+- **Selbst erstelltes Zertifikat:** Den Inhalt des eigenen CA-Zertifikats (`ca.crt`, Text ab `-----BEGIN CERTIFICATE-----`) in „Eigenes CA-Zertifikat“ einfügen. Dann gilt **nur** diese CA. Das Broker-Zertifikat muss die Broker-Adresse als „Subject Alternative Name“ enthalten (z. B. `DNS:homeassistant.local` oder `IP:192.168.178.20`).
+- Schlägt die Prüfung fehl, regelt die Box normal weiter, verbindet sich nicht und schreibt den Grund ins Log (`journalctl -u energiemanager`), z. B. „certificate verify failed: IP address mismatch“.
 
 ## Installation
 
@@ -54,7 +59,8 @@ Bei Ausfall der Netzmessung, bei „Automatik aus“, im Probelauf, bei einem Fe
 Updates sind signiert (Ed25519) und werden vor der Installation geprüft: Signatur der Beschreibung, SHA-256 des Pakets, keine älteren Versionen, Archiv ohne `..`, absolute Pfade oder Links. Jede Version liegt in `/opt/energiemanager/versionen/<version>`, der Symlink `/opt/energiemanager/aktuell` zeigt auf die laufende.
 
 - **Einschalten:** in `/etc/systemd/system/energiemanager.service` `Environment=EM_UPDATE_URL=https://…/update.json` eintragen, dann `sudo systemctl daemon-reload && sudo systemctl restart energiemanager`.
-- **Prüfen / installieren** (angemeldet): `GET /api/update` zeigt eine neuere Version, `POST /api/update` installiert sie; danach beendet sich der Dienst und systemd startet die neue Version. Eine Anzeige in der Web-App gibt es noch nicht.
+- **In der Web-App:** „Geräte“ zeigt unten die laufende Version und, falls vorhanden, „Update auf a.b.c verfügbar“ mit „Jetzt aktualisieren“ (mit Bestätigung). Die Box installiert, startet neu und die Seite lädt sich danach selbst neu; anschließend neu anmelden (Sitzungen gelten nur bis zum Neustart). Sind Updates nicht eingeschaltet (kein Release-Schlüssel oder keine `EM_UPDATE_URL`), steht dort nur die Version; unter Docker ein Hinweis auf das neue Image.
+- **Schnittstelle** (angemeldet): `GET /api/update` liefert `version`, `neu` (neuere, gültig signierte Version oder `null`), `installierbar`, `hinweis`, bei gestörter Quelle `fehler` (Status 502). `POST /api/update` installiert; danach beendet sich der Dienst und systemd startet die neue Version.
 - **Zurück auf die alte Version:** `sudo ln -sfn versionen/3.0.0 /opt/energiemanager/aktuell && sudo systemctl restart energiemanager`.
 - Braucht ein Update neue Python-Pakete, lehnt die Box es ab – dann neu mit `installieren.sh` installieren. Docker: neues Image bauen.
 
@@ -67,6 +73,6 @@ python werkzeuge/release_signieren.py paket ~/geheim/release.pem --ziel dist   #
 
 ## Stand und nächste Schritte
 
-Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, sonst übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
+Getestet gegen simulierte Geräte (SunSpec-Wechselrichter mit Zähler, Batterie und Speichersteuerung, Shelly Gen2, go-e Charger) sowie Einrichtungscode, Sperre, Updates mit manipulierten Paketen und Home Assistant gegen einen echten MQTT-Broker (mosquitto, auch mit TLS und per openssl erzeugter Test-CA; ohne mosquitto übersprungen): `pytest tests`. Noch nicht an echter Hardware erprobt.
 
-Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, MQTT verschlüsselt (TLS), Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, Update-Anzeige in der Web-App.
+Geplant: weitere Wallboxen (OCPP), Phasenumschaltung, Akku-Ladebegrenzung über SunSpec-Modell 802/Herstellerregister, MQTT-Anmeldung per Client-Zertifikat.

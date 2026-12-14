@@ -15,12 +15,13 @@ header{display:flex;justify-content:space-between;align-items:center;padding:8px
 .karte{background:var(--karte);border:1px solid var(--linie);border-radius:16px;padding:18px;margin-bottom:12px}
 h1{font-size:26px;line-height:1.15;margin:0 0 6px;letter-spacing:-.02em}h2{font-size:20px;line-height:1.25;margin:0;font-weight:620}
 p{margin:0}.mut{color:var(--mut)}.klein{font-size:14px}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border-radius:12px;min-height:46px;padding:0 16px;border:1px solid var(--linie);background:var(--karte);font-weight:560}
 button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}button.flach{border:0;background:none;color:var(--blau);padding:0 6px}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
 label{display:grid;gap:6px;font-weight:560;font-size:15px;margin-top:14px}
-input,select{min-height:48px;font-size:16px;padding:8px 12px;border-radius:12px;border:1px solid var(--linie);background:var(--bg);width:100%}
+textarea{font:12px/1.4 var(--mono);min-height:96px;resize:vertical}
+input,select,textarea{min-height:48px;font-size:16px;padding:8px 12px;border-radius:12px;border:1px solid var(--linie);background:var(--bg);width:100%}
 .hinweis{font-weight:400;font-size:13px;color:var(--mut)}.ok{font-weight:400;font-size:13px;color:var(--akku)}.fehler{color:var(--rot);font-size:14px;margin-top:12px}
 .zeilefeld{display:flex;align-items:center;gap:10px;font-weight:400;min-height:44px;margin-top:10px}.zeilefeld input{width:22px;height:22px;min-height:0;accent-color:var(--blau)}
 .nav{display:flex;gap:10px;margin-top:20px}.nav button{flex:1}
@@ -53,6 +54,8 @@ input,select{min-height:48px;font-size:16px;padding:8px 12px;border-radius:12px;
 .sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .2s}
 .sw[aria-checked=true] i{background:var(--akku)}.sw[aria-checked=true] i::after{left:19px}
 .lauf{font:500 12px var(--mono);color:var(--mut)}
+.upd{margin-top:16px;padding-top:12px;border-top:1px solid var(--linie);font-size:14px}.upd>div{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+.upd small{display:block;color:var(--mut);font-size:13px}.upd small.fehler{color:var(--rot);margin:0}.upd .nav{margin-top:10px;width:100%}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main>
 <header><div class="marke"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M17 6 10 18h6l-1 8 7-12h-6z" fill="#f2a900"/></svg>Energiemanager</div>
@@ -198,6 +201,9 @@ function feldHTML() {
     <label class="zeilefeld"><input type="checkbox" data-t="mqtt" ${m ? "checked" : ""}>Mit Home Assistant verbinden</label>
     ${m ? `<label>Broker-Adresse<input data-t="mqtt.host" value="${esc(m.host)}" placeholder="z. B. 192.168.178.20 oder homeassistant.local" autocapitalize="off" spellcheck="false"><span class="hinweis">Meist die Adresse von Home Assistant.</span></label>
     <label>Port<input data-t="mqtt.port" inputmode="numeric" value="${esc(m.port)}"></label>
+    <label class="zeilefeld"><input type="checkbox" data-t="mqtt.tls" ${m.tls ? "checked" : ""}>Verschlüsselt (TLS)</label>
+    ${m.tls ? `<label>Eigenes CA-Zertifikat (optional)<textarea data-t="mqtt.ca" spellcheck="false" autocapitalize="off" placeholder="-----BEGIN CERTIFICATE-----">${esc(m.ca)}</textarea>
+    <span class="hinweis">Nur für einen Broker mit selbst erstelltem Zertifikat: Inhalt der CA-Datei (ca.crt) einfügen. Das Zertifikat des Brokers muss auf die Broker-Adresse ausgestellt sein.</span></label>` : ""}
     <label>Benutzer<input data-t="mqtt.benutzer" value="${esc(m.benutzer)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>Passwort<input type="password" data-t="mqtt.passwort" value="${esc(m.passwort)}" autocomplete="new-password"><span class="hinweis">Leer lassen, um das gespeicherte Passwort zu behalten.</span></label>` : ""}`; }
   return `<p class="mut">Zum Start empfehle ich den Probelauf: Der Energiemanager zeigt dann nur, was er schalten würde, und schaltet selbst nichts.</p>
@@ -246,6 +252,8 @@ function setze(pfad, wert) {
     else if (a === "wallbox") { const b = K.wallbox; K.wallbox = wert ? { id: wert, phasen: b?.phasen || 3, min_a: b?.min_a || 6, max_a: b?.max_a || 16, netzladen_a: b?.netzladen_a || 0 } : null; }
     else if (a === "geraet") { const f = fund(wert); K.geraet = wert ? { id: wert, gen: f?.gen || 2, name: (f?.name || "Gerät").replace(/^(Shelly\S*\s*|Steckdose\s*)/i, "") || "Gerät",
       leistung_w: f?.leistung_w ? Math.round(f.leistung_w) : (K.geraet?.leistung_w || 500), gemessen: !!f?.leistung_w } : null; }
+  } else if (pfad === "mqtt.tls") {  // Standardport mitwechseln, eigenen Port behalten
+    const p = String(K.mqtt.port); K.mqtt.tls = wert; if (p === "1883" || p === "8883") K.mqtt.port = wert ? 8883 : 1883;
   } else { K[a][b] = typeof wert === "boolean" ? wert : wert; if (a === "geraet" && b === "leistung_w") K.geraet.gemessen = false; }
 }
 function aendere(e) {
@@ -274,7 +282,7 @@ function bereinigt() {
   if (k.geraet) k.geraet.leistung_w = zahl(k.geraet.leistung_w);
   if (k.wallbox) for (const x of ["phasen", "min_a", "max_a", "netzladen_a"]) k.wallbox[x] = zahl(k.wallbox[x]) || 0;
   if (k.prognose) for (const x of ["lat", "lon", "neigung", "azimut", "kwp"]) k.prognose[x] = zahl(k.prognose[x]);
-  if (k.mqtt) { k.mqtt.host = String(k.mqtt.host).trim(); k.mqtt.port = Number(k.mqtt.port); }
+  if (k.mqtt) { k.mqtt.host = String(k.mqtt.host).trim(); k.mqtt.port = Number(k.mqtt.port); k.mqtt.tls = !!k.mqtt.tls; k.mqtt.ca = String(k.mqtt.ca ?? "").trim(); }
   k.probelauf = k.probelauf !== false;
   return k;
 }
@@ -296,11 +304,44 @@ async function menue(verwerfen) {
   $("#ansicht").innerHTML = `<div class="karte"><h1>Meine Geräte</h1><p class="mut">Tippe auf „Ändern“. Zum Schluss „Speichern“ – die Automatik übernimmt die Änderungen sofort.</p>
     <div class="liste" style="margin-top:8px">${zusammenfassung(true)}</div><p class="fehler" ${fehler ? "" : "hidden"}>${esc(fehler)}</p>
     <div class="nav"><button id="neu">Neu suchen</button><button class="pri" id="sp">Speichern</button></div>
-    <div class="nav"><button id="ab">Abbrechen</button></div></div>`;
+    <div class="nav"><button id="ab">Abbrechen</button></div><div class="upd" id="upd" hidden></div></div>`;
+  updateZeile();
   $("#ansicht").onclick = (e) => { const g = e.target.dataset.gehe; if (g != null) { schritt = +g; fehler = ""; assistent(); } };
   $("#neu").onclick = () => suchen();
   $("#sp").onclick = () => { fehler = ""; for (let i = 0; i < 8 && !fehler; i++) fehler = pruefe(i); fehler ? menue() : speichern(); };
   $("#ab").onclick = async () => { fehler = ""; K = await api("/api/konfig"); dashboard(); };
+}
+
+/* ---------- Update ---------- */
+let UPD = null;  // einmal je Seitenaufruf prüfen, nicht bei jedem Öffnen des Menüs
+const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+async function updateZeile(zustand) {
+  const d = await (UPD ??= api("/api/update").catch((e) => e.d || {}));
+  const z = $("#upd"); if (!z || !d.version) return;
+  const text = `Version ${esc(d.version)}${d.neu ? ` – Update auf ${esc(d.neu)} verfügbar` : ""}`;
+  const unter = zustand?.fehler ? `<small class="fehler">${esc(zustand.fehler)}</small>` : d.fehler ? `<small class="fehler">${esc(d.fehler)}</small>` : d.hinweis ? `<small>${esc(d.hinweis)}</small>` : "";
+  const knopf = d.neu && d.installierbar;
+  z.hidden = false;
+  z.innerHTML = `<div><span>${text}${unter}</span>${knopf && !zustand?.fragen ? `<button class="flach" id="updlos">Jetzt aktualisieren</button>` : ""}
+    ${knopf && zustand?.fragen ? `<p class="klein mut">Die Box lädt das Update, startet neu und ist etwa eine Minute nicht erreichbar. Danach bitte neu anmelden.</p>
+    <div class="nav"><button id="updnein">Abbrechen</button><button class="pri" id="updja">Aktualisieren</button></div>` : ""}</div>`;
+  if ($("#updlos")) $("#updlos").onclick = () => updateZeile({ fragen: true });
+  if ($("#updnein")) $("#updnein").onclick = () => updateZeile();
+  if ($("#updja")) $("#updja").onclick = installieren;
+}
+async function installieren() {
+  const z = $("#upd"), zeige = (t) => { z.innerHTML = `<div><span>${t}</span></div>`; };
+  zeige("Update wird geladen und geprüft …");
+  let v;
+  try { v = (await api("/api/update", { method: "POST" })).version; }
+  catch (e) { if (e.message === "401") return; UPD = null; return updateZeile({ fehler: e.message }); }
+  zeige(`Version ${esc(v)} installiert – die Box startet neu …`);
+  await warte(4000);  // der Dienst beendet sich 1 s nach der Antwort
+  for (let i = 0; i < 90; i++) {
+    try { if ((await fetch("/api/sitzung", { cache: "no-store" })).ok) return location.reload(); } catch {}
+    await warte(2000);
+  }
+  zeige(`<small class="fehler">Die Box meldet sich nicht zurück. Bitte die Seite später neu laden.</small>`);
 }
 
 /* ---------- Dashboard ---------- */

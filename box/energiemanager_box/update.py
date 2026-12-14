@@ -91,6 +91,21 @@ async def _hole(url: str) -> bytes:
             return daten
 
 
+def eingeschaltet() -> bool:
+    """Updates brauchen beides: den Release-Schlüssel (Hersteller) und eine Update-Quelle (EM_UPDATE_URL)."""
+    return bool(OEFFENTLICHER_SCHLUESSEL and os.environ.get("EM_UPDATE_URL"))
+
+
+def _basis() -> Path | None:
+    b = os.environ.get("EM_INSTALLATION", "")
+    return Path(b) if b and (Path(b) / "aktuell").is_symlink() else None
+
+
+def installierbar() -> bool:
+    """Nur die Installation per installieren.sh (Symlink "aktuell") kann sich selbst umschalten, Docker nicht."""
+    return _basis() is not None
+
+
 async def angebot(quelle: str | None = None) -> dict | None:
     """Neuere, gültig signierte Version oder None. Quelle leer = Updates ausgeschaltet."""
     quelle = os.environ.get("EM_UPDATE_URL", "") if quelle is None else quelle
@@ -107,8 +122,8 @@ async def angebot(quelle: str | None = None) -> dict | None:
 
 async def installiere(quelle: str | None = None, basis: Path | None = None) -> str:
     """Lädt, prüft und entpackt das Update und schaltet um. Gibt die neue Version zurück."""
-    basis = basis or Path(os.environ.get("EM_INSTALLATION", ""))
-    if not str(basis) or not (basis / "aktuell").is_symlink():
+    basis = basis or _basis()
+    if not basis or not (basis / "aktuell").is_symlink():
         raise UpdateFehler("Diese Installation unterstützt keine Updates (Docker: neues Image verwenden).")
     b = await angebot(quelle)
     if not b:

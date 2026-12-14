@@ -1,6 +1,7 @@
 """Optionale Anbindung an Home Assistant per MQTT mit MQTT-Discovery (Gerät „Energiemanager“).
 
-Konfiguration: "mqtt": {"host", "port" (1883), "benutzer", "passwort"}. Format der Discovery-Nachricht:
+Konfiguration: "mqtt": {"host", "port" (1883, mit TLS 8883), "benutzer", "passwort", "tls" (bool),
+"ca" (PEM-Text einer eigenen CA, optional)}. Format der Discovery-Nachricht:
 https://www.home-assistant.io/integrations/mqtt/ (Abschnitt „Device discovery payload“).
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import logging
 import random
 import secrets
+import ssl
 from pathlib import Path
 
 import aiomqtt
@@ -29,10 +31,28 @@ def pruefe(k: dict) -> str | None:
     m = k.get("mqtt")
     if not m:
         return None
-    p = m.get("port", 1883) if isinstance(m, dict) else None
+    p = port(m) if isinstance(m, dict) else None
     if p is None or not (isinstance(m.get("host"), str) and m["host"].strip()) or type(p) is not int or not 1 <= p <= 65535:
         return "Bitte bei Home Assistant die Broker-Adresse und einen Port zwischen 1 und 65535 eintragen."
+    if not isinstance(m.get("tls", False), bool) or not isinstance(m.get("ca") or "", str):
+        return "Einstellung „Verschlüsselt (TLS)“ ist ungültig."
+    try:
+        tls_kontext(m)
+    except (ssl.SSLError, ValueError):
+        return "Das CA-Zertifikat ist kein gültiges PEM-Zertifikat (Text ab „-----BEGIN CERTIFICATE-----“)."
     return None
+
+
+def port(m: dict):
+    return m.get("port", 8883 if m.get("tls") else 1883)
+
+
+def tls_kontext(m: dict) -> ssl.SSLContext | None:
+    """Prüft Kette und Hostnamen immer (Standard von create_default_context). Mit eigener CA gilt nur diese,
+    sonst die Zertifizierungsstellen des Systems. Einen Schalter ohne Prüfung gibt es bewusst nicht."""
+    if not m.get("tls"):
+        return None
+    return ssl.create_default_context(cadata=(m.get("ca") or "").strip() or None)
 
 
 def geraete_id(daten: Path) -> str:
@@ -80,7 +100,7 @@ class Mqtt:
         while True:
             try:
                 async with aiomqtt.Client(
-                        cfg["host"], cfg.get("port", 1883), username=cfg.get("benutzer") or None,
+                        cfg["host"], port(cfg), tls_context=tls_kontext(cfg), username=cfg.get("benutzer") or None,
                         password=(cfg.get("passwort") or None) if cfg.get("benutzer") else None, identifier=f"energiemanager-{self.id}", timeout=10,
                         will=aiomqtt.Will(self.t_verfuegbar, "offline", qos=1, retain=True)) as c:
                     try:
